@@ -1,0 +1,253 @@
+use crate::paths;
+use crate::speech::{self, Turn};
+use crate::tts::Speaker;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+#[derive(Clone)]
+pub struct Cancel {
+    flag: Arc<AtomicBool>,
+}
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::SeqCst)
+    }
+
+    pub fn same_as(&self, other: &Cancel) -> bool {
+        Arc::ptr_eq(&self.flag, &other.flag)
+    }
+}
+
+pub fn locate() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join("agent.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    for candidate in [
+        home.join(".local").join("bin").join("agent.exe"),
+        home.join("AppData")
+            .join("Local")
+            .join("cursor-agent")
+            .join("agent.exe"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+pub fn resolve_model(program: &Path) -> Result<String, String> {
+    let mut command = Command::new(program);
+    command.arg("--list-models").stdout(Stdio::piped()).stderr(Stdio::piped());
+    paths::hide(&mut command);
+    let output = command
+        .output()
+        .map_err(|err| format!("Cursor CLI のモデル一覧を取得できません: {err}"))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    speech::choose_model(&speech::model_ids(&text))
+        .ok_or_else(|| "Grok 4.7 を Cursor CLI のモデル一覧から見つけられません".to_string())
+}
+
+pub fn converse(
+    program: &Path,
+    model: &str,
+    sandbox: &Path,
+    prompt: &str,
+    script: &Path,
+    volume: f32,
+    cancel_flag: &Path,
+    cancel: &Cancel,
+    on_pid: &mut dyn FnMut(bool, u32),
+) -> Result<String, String> {
+    let _ = std::fs::remove_file(cancel_flag);
+    let mut command = Command::new(program);
+    command
+        .arg("-p")
+        .arg("--mode")
+        .arg("ask")
+        .arg("--model")
+        .arg(model)
+        .arg("--workspace")
+        .arg(sandbox)
+        .arg("--output-format")
+        .arg("stream-json")
+        .arg("--stream-partial-output")
+        .arg("--trust")
+        .arg(prompt)
+        .current_dir(sandbox)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    paths::hide(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("Cursor CLI を起動できません: {err}"))?;
+    on_pid(true, child.id());
+    let stderr = child.stderr.take();
+    let stderr_text = thread::spawn(move || {
+        let Some(stderr) = stderr else {
+            return String::new();
+        };
+        let mut text = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut text);
+        text
+    });
+    let stdout = child.stdout.take().ok_or("Cursor CLI の出力を開けません")?;
+    let mut speaker = Speaker::start(script, volume, cancel_flag)?;
+    on_pid(false, speaker.id());
+    let mut spoken = Vec::new();
+    let mut buffer = String::new();
+    let mut count = 0;
+    for line in BufReader::new(stdout).lines() {
+        if cancel.is_cancelled() || count >= 4 {
+            break;
+        }
+        let line = line.map_err(|err| err.to_string())?;
+        if let Some(delta) = delta_from_line(&line) {
+            for sentence in speech::push_delta(&mut buffer, &delta) {
+                if count >= 4 {
+                    break;
+                }
+                speaker.say(&sentence)?;
+                spoken.push(sentence);
+                count += 1;
+            }
+        } else if spoken.is_empty() {
+            if let Some(result) = final_result(&line) {
+                let cleaned = speech::clean_speech(&result);
+                if !cleaned.is_empty() {
+                    speaker.say(&cleaned)?;
+                    spoken.push(cleaned);
+                    count += 1;
+                }
+            }
+        }
+    }
+    if !cancel.is_cancelled() {
+        if let Some(rest) = speech::flush_pending(&mut buffer) {
+            if count < 4 {
+                speaker.say(&rest)?;
+                spoken.push(rest);
+            }
+        }
+    }
+    if cancel.is_cancelled() {
+        let _ = std::fs::write(cancel_flag, b"1");
+        kill_pid(child.id());
+    }
+    let status = child.wait().map_err(|err| err.to_string())?;
+    let errors = stderr_text.join().unwrap_or_default();
+    if cancel.is_cancelled() {
+        let _ = speaker.finish();
+        return Ok(spoken.join(""));
+    }
+    speaker.finish()?;
+    if spoken.is_empty() {
+        if !status.success() {
+            let detail = clip(&errors);
+            if detail.is_empty() {
+                return Err("応答を得られませんでした".into());
+            }
+            return Err(detail);
+        }
+        return Err("応答が空でした".into());
+    }
+    Ok(spoken.join(""))
+}
+
+pub fn kill_pid(pid: u32) {
+    let mut command = Command::new("taskkill");
+    command
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    paths::hide(&mut command);
+    let _ = command.status();
+}
+
+pub fn delta_from_line(line: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("type")?.as_str()? != "assistant" {
+        return None;
+    }
+    if value.get("timestamp_ms").is_none() || value.get("model_call_id").is_some() {
+        return None;
+    }
+    text_of(&value)
+}
+
+fn final_result(line: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("type")?.as_str()? != "result" {
+        return None;
+    }
+    value.get("result")?.as_str().map(str::to_string)
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    let content = value.pointer("/message/content")?.as_array()?;
+    let mut text = String::new();
+    for part in content {
+        if part.get("type").and_then(|kind| kind.as_str()) == Some("text") {
+            if let Some(piece) = part.get("text").and_then(|piece| piece.as_str()) {
+                text.push_str(piece);
+            }
+        }
+    }
+    if text.is_empty() { None } else { Some(text) }
+}
+
+fn clip(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
+}
+
+pub fn prompt_for(
+    first_person: &str,
+    address: &str,
+    facts: &[String],
+    turns: &[Turn],
+    utterance: &str,
+) -> String {
+    speech::build_prompt(first_person, address, facts, turns, utterance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_only_fresh_stream_deltas() {
+        let fresh = r#"{"type":"assistant","timestamp_ms":1,"message":{"content":[{"type":"text","text":"こんにちは。"}]}}"#;
+        assert_eq!(delta_from_line(fresh).as_deref(), Some("こんにちは。"));
+        let duplicate = r#"{"type":"assistant","timestamp_ms":1,"model_call_id":"x","message":{"content":[{"type":"text","text":"こんにちは。"}]}}"#;
+        assert_eq!(delta_from_line(duplicate), None);
+        let flush = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"こんにちは。"}]}}"#;
+        assert_eq!(delta_from_line(flush), None);
+    }
+}

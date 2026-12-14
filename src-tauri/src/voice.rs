@@ -1,0 +1,308 @@
+use crate::agent::{self, Cancel};
+use crate::audio::{self, Recording};
+use crate::character;
+use crate::memory::Memory;
+use crate::paths::Paths;
+use crate::settings::Settings;
+use crate::speech::Session;
+use crate::stt::Stt;
+use serde::Serialize;
+use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter};
+
+static UTTERANCE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Idle,
+    Listening,
+    Thinking,
+    Speaking,
+}
+
+#[derive(Clone, Serialize)]
+pub struct BuddyView {
+    pub phase: Phase,
+    pub caption: String,
+}
+
+pub struct VoiceControl {
+    pub phase: Phase,
+    pub caption: String,
+    pub cancel: Cancel,
+    pub listen: Option<Recording>,
+    pub agent_pid: Option<u32>,
+    pub tts_pid: Option<u32>,
+}
+
+impl Default for VoiceControl {
+    fn default() -> Self {
+        Self {
+            phase: Phase::Idle,
+            caption: String::new(),
+            cancel: Cancel::new(),
+            listen: None,
+            agent_pid: None,
+            tts_pid: None,
+        }
+    }
+}
+
+pub struct Shared {
+    pub paths: Paths,
+    pub settings: Mutex<Settings>,
+    pub memory: Mutex<Memory>,
+    pub session: Mutex<Session>,
+    pub voice: Mutex<VoiceControl>,
+    pub stt: Mutex<Stt>,
+    pub model: Mutex<Option<String>>,
+}
+
+pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
+    enum Next {
+        Listen,
+        Finish(Option<Recording>, Cancel),
+        Note(String),
+    }
+    let next = {
+        let mut voice = shared.voice.lock().expect("voice");
+        match voice.phase {
+            Phase::Listening => {
+                let recording = voice.listen.take();
+                voice.phase = Phase::Thinking;
+                voice.caption = "音声認識の準備をしています".to_string();
+                let cancel = voice.cancel.clone();
+                Next::Finish(recording, cancel)
+            }
+            Phase::Idle | Phase::Thinking | Phase::Speaking => {
+                voice.cancel.cancel();
+                stop_processes(&mut voice);
+                if agent::locate().is_none() {
+                    voice.phase = Phase::Idle;
+                    voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
+                    Next::Note(voice.caption.clone())
+                } else {
+                    match audio::start() {
+                        Ok(recording) => {
+                            voice.cancel = Cancel::new();
+                            voice.phase = Phase::Listening;
+                            voice.caption.clear();
+                            voice.listen = Some(recording);
+                            Next::Listen
+                        }
+                        Err(err) => {
+                            voice.phase = Phase::Idle;
+                            voice.caption = err.clone();
+                            Next::Note(err)
+                        }
+                    }
+                }
+            }
+        }
+    };
+    match next {
+        Next::Listen => emit(app, Phase::Listening, ""),
+        Next::Note(message) => emit(app, Phase::Idle, &message),
+        Next::Finish(recording, cancel) => {
+            emit(app, Phase::Thinking, "音声認識の準備をしています");
+            finish_turn(app, shared, recording, cancel);
+        }
+    }
+}
+
+fn finish_turn(app: &AppHandle, shared: &Shared, recording: Option<Recording>, cancel: Cancel) {
+    let Some(recording) = recording else {
+        show(app, shared, &cancel, Phase::Idle, "録音がありません");
+        return;
+    };
+    let recorded = match recording.stop() {
+        Ok(recorded) => recorded,
+        Err(err) => {
+            show(app, shared, &cancel, Phase::Idle, &err);
+            return;
+        }
+    };
+    if cancel.is_cancelled() {
+        return;
+    }
+    if recorded.sample_rate == 0
+        || recorded.samples.len() < recorded.sample_rate as usize / 3
+        || audio::is_silent(&recorded.samples)
+    {
+        show(app, shared, &cancel, Phase::Idle, "聞こえませんでした");
+        return;
+    }
+    let wav_name = format!("utt-{}.wav", UTTERANCE.fetch_add(1, Ordering::Relaxed));
+    let wav = shared.paths.temp.join(wav_name);
+    let samples = audio::resample(&recorded.samples, recorded.sample_rate, 16_000);
+    if let Err(err) = audio::write_wav(&wav, &samples, 16_000) {
+        show(app, shared, &cancel, Phase::Idle, &err);
+        return;
+    }
+    let transcript = {
+        let mut stt = shared.stt.lock().expect("stt");
+        let result = stt.transcribe(&shared.paths, &wav);
+        result
+    };
+    let _ = fs::remove_file(&wav);
+    if cancel.is_cancelled() {
+        return;
+    }
+    let transcript = match transcript {
+        Ok(text) => text,
+        Err(err) => {
+            show(app, shared, &cancel, Phase::Idle, &err);
+            return;
+        }
+    };
+    if transcript.is_empty() {
+        show(app, shared, &cancel, Phase::Idle, "聞き取れませんでした");
+        return;
+    }
+    show(app, shared, &cancel, Phase::Thinking, &transcript);
+    if let Some(fact) = crate::speech::explicit_fact(&transcript) {
+        let mut memory = shared.memory.lock().expect("memory");
+        if let Err(err) = memory.add(fact, &shared.paths.memory) {
+            show(app, shared, &cancel, Phase::Idle, &err);
+            return;
+        }
+    }
+    let settings = shared.settings.lock().expect("settings").clone();
+    let facts = shared.memory.lock().expect("memory").facts.clone();
+    let turns = shared.session.lock().expect("session").turns().to_vec();
+    let prompt = agent::prompt_for(
+        &settings.first_person,
+        &settings.address,
+        &facts,
+        &turns,
+        &transcript,
+    );
+    let Some(program) = agent::locate() else {
+        show(
+            app,
+            shared,
+            &cancel,
+            Phase::Idle,
+            "Cursor CLI (agent) が見つかりません。インストールしてログインしてください",
+        );
+        return;
+    };
+    let model = match cached_model(shared, &program) {
+        Ok(model) => model,
+        Err(err) => {
+            show(app, shared, &cancel, Phase::Idle, &err);
+            return;
+        }
+    };
+    if !show(app, shared, &cancel, Phase::Speaking, &transcript) {
+        return;
+    }
+    let spoken = agent::converse(
+        &program,
+        &model,
+        &shared.paths.sandbox,
+        &prompt,
+        &shared.paths.tts_script,
+        settings.volume,
+        &shared.paths.cancel_flag,
+        &cancel,
+        &mut |is_agent, pid| store_pid(shared, &cancel, is_agent, pid),
+    );
+    clear_pids(shared, &cancel);
+    if cancel.is_cancelled() {
+        return;
+    }
+    match spoken {
+        Ok(text) => {
+            shared.session.lock().expect("session").push_exchange(&transcript, &text);
+            let _ = show(app, shared, &cancel, Phase::Idle, "");
+        }
+        Err(err) => {
+            let _ = show(app, shared, &cancel, Phase::Idle, &err);
+        }
+    }
+}
+
+fn cached_model(shared: &Shared, program: &std::path::Path) -> Result<String, String> {
+    let mut slot = shared.model.lock().expect("model");
+    if let Some(model) = slot.clone() {
+        return Ok(model);
+    }
+    let model = agent::resolve_model(program)?;
+    *slot = Some(model.clone());
+    Ok(model)
+}
+
+fn store_pid(shared: &Shared, cancel: &Cancel, is_agent: bool, pid: u32) {
+    let mut voice = shared.voice.lock().expect("voice");
+    if !voice.cancel.same_as(cancel) {
+        agent::kill_pid(pid);
+        return;
+    }
+    if is_agent {
+        voice.agent_pid = Some(pid);
+    } else {
+        voice.tts_pid = Some(pid);
+    }
+}
+
+fn clear_pids(shared: &Shared, cancel: &Cancel) {
+    let mut voice = shared.voice.lock().expect("voice");
+    if voice.cancel.same_as(cancel) {
+        voice.agent_pid = None;
+        voice.tts_pid = None;
+    }
+}
+
+fn stop_processes(voice: &mut VoiceControl) {
+    if let Some(pid) = voice.agent_pid.take() {
+        agent::kill_pid(pid);
+    }
+    if let Some(pid) = voice.tts_pid.take() {
+        agent::kill_pid(pid);
+    }
+    voice.listen.take();
+}
+
+fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption: &str) -> bool {
+    {
+        let mut voice = shared.voice.lock().expect("voice");
+        if !voice.cancel.same_as(cancel) {
+            return false;
+        }
+        voice.phase = phase;
+        voice.caption = caption.to_string();
+    }
+    emit(app, phase, caption);
+    true
+}
+
+pub fn emit(app: &AppHandle, phase: Phase, caption: &str) {
+    let _ = app.emit(
+        "buddy-state",
+        BuddyView {
+            phase,
+            caption: caption.to_string(),
+        },
+    );
+}
+
+pub fn publish_images(app: &AppHandle) {
+    let _ = app.emit("character-updated", ());
+}
+
+pub fn current_view(shared: &Shared) -> BuddyView {
+    let voice = shared.voice.lock().expect("voice");
+    BuddyView {
+        phase: voice.phase,
+        caption: voice.caption.clone(),
+    }
+}
+
+pub fn current_images(shared: &Shared) -> character::CharacterImages {
+    let settings = shared.settings.lock().expect("settings");
+    character::images(settings.character_dir.as_deref())
+}

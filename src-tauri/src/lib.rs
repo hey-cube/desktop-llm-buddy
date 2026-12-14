@@ -1,0 +1,172 @@
+mod agent;
+mod audio;
+mod character;
+mod memory;
+mod paths;
+mod settings;
+mod speech;
+mod stt;
+mod tts;
+mod voice;
+
+use settings::Settings;
+use std::sync::Arc;
+use tauri::window::Color;
+use tauri::{AppHandle, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use voice::{Shared, VoiceControl};
+
+pub fn run() {
+    let app_paths = paths::Paths::new();
+    if let Err(err) = app_paths.ensure() {
+        eprintln!("設定フォルダを作れません: {err}");
+    }
+    paths::cleanup_temp(&app_paths.temp);
+    let shared = Arc::new(Shared {
+        settings: std::sync::Mutex::new(settings::load(&app_paths.settings)),
+        memory: std::sync::Mutex::new(memory::load(&app_paths.memory)),
+        session: std::sync::Mutex::new(speech::Session::default()),
+        voice: std::sync::Mutex::new(VoiceControl::default()),
+        stt: std::sync::Mutex::new(stt::Stt::default()),
+        model: std::sync::Mutex::new(None),
+        paths: app_paths,
+    });
+
+    tauri::Builder::default()
+        .manage(shared)
+        .invoke_handler(tauri::generate_handler![
+            buddy_state,
+            toggle_talk,
+            open_settings,
+            get_settings,
+            save_settings,
+            character_images,
+            list_memory,
+            add_memory,
+            delete_memory,
+            pick_character_dir
+        ])
+        .setup(|app| {
+            let shared = app.state::<Arc<Shared>>().inner().clone();
+            apply_window(app.handle(), &shared.settings.lock().expect("settings"));
+            if let Some(window) = app.get_webview_window("character") {
+                let _ = window.set_background_color(Some(Color(0, 0, 0, 0)));
+            }
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = shared.stt.lock().expect("stt").ensure(&shared.paths);
+                if let Err(err) = result {
+                    eprintln!("{err}");
+                    let mut voice = shared.voice.lock().expect("voice");
+                    if voice.phase == voice::Phase::Idle && voice.caption.is_empty() {
+                        voice.caption = err.clone();
+                        drop(voice);
+                        voice::emit(&handle, voice::Phase::Idle, &err);
+                    }
+                }
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("desktop-llm-buddy を起動できません");
+}
+
+fn apply_window(app: &AppHandle, settings: &Settings) {
+    let Some(window) = app.get_webview_window("character") else {
+        return;
+    };
+    let _ = window.set_always_on_top(settings.always_on_top);
+    let _ = window.set_size(LogicalSize::new(
+        320.0 * f64::from(settings.scale),
+        460.0 * f64::from(settings.scale),
+    ));
+}
+
+#[tauri::command]
+fn buddy_state(state: State<Arc<Shared>>) -> voice::BuddyView {
+    voice::current_view(state.inner())
+}
+
+#[tauri::command]
+fn toggle_talk(app: AppHandle, state: State<Arc<Shared>>) {
+    let shared = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || voice::toggle(&app, &shared));
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("設定")
+        .inner_size(440.0, 720.0)
+        .min_inner_size(360.0, 520.0)
+        .resizable(true)
+        .center()
+        .build()
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_settings(state: State<Arc<Shared>>) -> Settings {
+    state.settings.lock().expect("settings").clone()
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: State<Arc<Shared>>, settings: Settings) -> Result<Settings, String> {
+    let settings = settings.sanitized()?;
+    settings::save(&state.paths.settings, &settings)?;
+    apply_window(&app, &settings);
+    *state.settings.lock().expect("settings") = settings.clone();
+    voice::publish_images(&app);
+    Ok(settings)
+}
+
+#[tauri::command]
+fn character_images(state: State<Arc<Shared>>) -> character::CharacterImages {
+    voice::current_images(state.inner())
+}
+
+#[tauri::command]
+fn list_memory(state: State<Arc<Shared>>) -> Vec<String> {
+    state.memory.lock().expect("memory").facts.clone()
+}
+
+#[tauri::command]
+fn add_memory(state: State<Arc<Shared>>, fact: String) -> Result<Vec<String>, String> {
+    let mut memory = state.memory.lock().expect("memory");
+    memory.add(fact, &state.paths.memory)?;
+    Ok(memory.facts.clone())
+}
+
+#[tauri::command]
+fn delete_memory(state: State<Arc<Shared>>, index: usize) -> Result<Vec<String>, String> {
+    let mut memory = state.memory.lock().expect("memory");
+    memory.delete(index, &state.paths.memory)?;
+    Ok(memory.facts.clone())
+}
+
+#[tauri::command]
+async fn pick_character_dir(app: AppHandle, state: State<'_, Arc<Shared>>) -> Result<Option<Settings>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("立ち絵フォルダ")
+            .pick_folder()
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let mut settings = state.settings.lock().expect("settings").clone();
+    settings.character_dir = Some(path.to_string_lossy().into_owned());
+    let settings = settings.sanitized()?;
+    settings::save(&state.paths.settings, &settings)?;
+    *state.settings.lock().expect("settings") = settings.clone();
+    voice::publish_images(&app);
+    Ok(Some(settings))
+}

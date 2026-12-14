@@ -1,0 +1,148 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { Settings } from "./types";
+
+const volume = document.querySelector<HTMLInputElement>("#volume");
+const volumeValue = document.querySelector<HTMLElement>("#volume-value");
+const scale = document.querySelector<HTMLInputElement>("#scale");
+const scaleValue = document.querySelector<HTMLElement>("#scale-value");
+const alwaysOnTop = document.querySelector<HTMLInputElement>("#always-on-top");
+const firstPerson = document.querySelector<HTMLInputElement>("#first-person");
+const address = document.querySelector<HTMLInputElement>("#address");
+const characterDir = document.querySelector<HTMLElement>("#character-dir");
+const fact = document.querySelector<HTMLInputElement>("#fact");
+const facts = document.querySelector<HTMLUListElement>("#facts");
+const message = document.querySelector<HTMLElement>("#message");
+
+function showError(error: unknown): void {
+  if (message) {
+    message.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+function renderFacts(items: string[]): void {
+  if (!facts) {
+    return;
+  }
+  facts.replaceChildren();
+  for (const [index, item] of items.entries()) {
+    const row = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = item;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "削除";
+    remove.addEventListener("click", () => {
+      void invoke<string[]>("delete_memory", { index }).then(renderFacts).catch(showError);
+    });
+    row.append(text, remove);
+    facts.append(row);
+  }
+}
+
+function fill(settings: Settings): void {
+  if (!volume || !volumeValue || !scale || !scaleValue || !alwaysOnTop || !firstPerson || !address || !characterDir) {
+    return;
+  }
+  const volumePercent = Math.round(settings.volume * 100);
+  const scalePercent = Math.round(settings.scale * 100);
+  volume.value = String(volumePercent);
+  volumeValue.textContent = String(volumePercent);
+  scale.value = String(scalePercent);
+  scaleValue.textContent = String(scalePercent);
+  alwaysOnTop.checked = settings.always_on_top;
+  firstPerson.value = settings.first_person;
+  address.value = settings.address;
+  characterDir.textContent = settings.character_dir ?? "同梱の立ち絵";
+}
+
+async function save(partial: Partial<Settings>): Promise<void> {
+  const current = await invoke<Settings>("get_settings");
+  const next = await invoke<Settings>("save_settings", { settings: { ...current, ...partial } });
+  fill(next);
+  if (message) {
+    message.textContent = "";
+  }
+}
+
+volume?.addEventListener("input", () => {
+  if (volumeValue && volume) {
+    volumeValue.textContent = volume.value;
+  }
+});
+volume?.addEventListener("change", () => {
+  if (!volume) {
+    return;
+  }
+  void save({ volume: Number(volume.value) / 100 }).catch(showError);
+});
+
+scale?.addEventListener("input", () => {
+  if (scaleValue && scale) {
+    scaleValue.textContent = scale.value;
+  }
+});
+scale?.addEventListener("change", () => {
+  if (!scale) {
+    return;
+  }
+  void save({ scale: Number(scale.value) / 100 }).catch(showError);
+});
+
+alwaysOnTop?.addEventListener("change", () => {
+  if (!alwaysOnTop) {
+    return;
+  }
+  void save({ always_on_top: alwaysOnTop.checked }).catch(showError);
+});
+
+for (const input of [firstPerson, address]) {
+  input?.addEventListener("change", () => {
+    if (!firstPerson || !address) {
+      return;
+    }
+    void save({ first_person: firstPerson.value, address: address.value }).catch(showError);
+  });
+}
+
+document.querySelector("#pick-character")?.addEventListener("click", () => {
+  void invoke<Settings | null>("pick_character_dir")
+    .then((settings) => {
+      if (settings) {
+        fill(settings);
+      }
+      if (message) {
+        message.textContent = "";
+      }
+    })
+    .catch(showError);
+});
+
+document.querySelector("#reset-character")?.addEventListener("click", () => {
+  void save({ character_dir: null }).catch(showError);
+});
+
+async function addFact(): Promise<void> {
+  if (!fact) {
+    return;
+  }
+  const text = fact.value.trim();
+  if (!text) {
+    return;
+  }
+  const items = await invoke<string[]>("add_memory", { fact: text });
+  fact.value = "";
+  renderFacts(items);
+}
+
+document.querySelector("#add-fact")?.addEventListener("click", () => {
+  void addFact().catch(showError);
+});
+fact?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void addFact().catch(showError);
+  }
+});
+
+fill(await invoke<Settings>("get_settings"));
+renderFacts(await invoke<string[]>("list_memory"));
