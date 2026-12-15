@@ -51,15 +51,10 @@ pub fn validate_character_dir(dir: &Path) -> Result<(), String> {
 }
 
 fn load_dir(dir: &Path) -> Option<CharacterImages> {
+    validate_character_dir(dir).ok()?;
     let dir = dir.canonicalize().ok()?;
     let idle = fs::read(contained_file(&dir, "idle.png").ok()?).ok()?;
     let talk = fs::read(contained_file(&dir, "talk.png").ok()?).ok()?;
-    if idle.len() as u64 > MAX_PNG_BYTES || talk.len() as u64 > MAX_PNG_BYTES {
-        return None;
-    }
-    if !idle.starts_with(PNG_MAGIC) || !talk.starts_with(PNG_MAGIC) {
-        return None;
-    }
     Some(CharacterImages {
         idle: data_url(&idle),
         talk: data_url(&talk),

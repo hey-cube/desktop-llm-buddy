@@ -64,29 +64,26 @@ async function save(partial: Partial<Settings>): Promise<void> {
   }
 }
 
-volume?.addEventListener("input", () => {
-  if (volumeValue && volume) {
-    volumeValue.textContent = volume.value;
-  }
-});
-volume?.addEventListener("change", () => {
-  if (!volume) {
+function bindPercent(
+  input: HTMLInputElement | null,
+  label: HTMLElement | null,
+  key: "volume" | "scale",
+): void {
+  if (!input) {
     return;
   }
-  void save({ volume: Number(volume.value) / 100 }).catch(showError);
-});
+  input.addEventListener("input", () => {
+    if (label) {
+      label.textContent = input.value;
+    }
+  });
+  input.addEventListener("change", () => {
+    void save({ [key]: Number(input.value) / 100 }).catch(showError);
+  });
+}
 
-scale?.addEventListener("input", () => {
-  if (scaleValue && scale) {
-    scaleValue.textContent = scale.value;
-  }
-});
-scale?.addEventListener("change", () => {
-  if (!scale) {
-    return;
-  }
-  void save({ scale: Number(scale.value) / 100 }).catch(showError);
-});
+bindPercent(volume, volumeValue, "volume");
+bindPercent(scale, scaleValue, "scale");
 
 alwaysOnTop?.addEventListener("change", () => {
   if (!alwaysOnTop) {

@@ -62,7 +62,7 @@ function blend(pixels, width, x, y, red, green, blue, alpha) {
   pixels[offset + 3] = Math.round(out * 255);
 }
 
-function fillEllipse(pixels, width, height, cx, cy, rx, ry, color) {
+function fillEllipse(pixels, width, cx, cy, rx, ry, color) {
   const [red, green, blue, alpha] = color;
   for (let y = Math.floor(cy - ry); y <= cy + ry; y += 1) {
     for (let x = Math.floor(cx - rx); x <= cx + rx; x += 1) {
@@ -81,22 +81,22 @@ function drawBuddy(width, height, mouthOpen) {
   const sy = height / 400;
   const at = (x, y) => [x * sx, y * sy];
   const [cx, cy] = at(160, 250);
-  fillEllipse(pixels, width, height, cx, cy, 108 * sx, 132 * sy, [32, 74, 148, 255]);
-  fillEllipse(pixels, width, height, cx, cy, 96 * sx, 120 * sy, [91, 155, 232, 255]);
+  fillEllipse(pixels, width, cx, cy, 108 * sx, 132 * sy, [32, 74, 148, 255]);
+  fillEllipse(pixels, width, cx, cy, 96 * sx, 120 * sy, [91, 155, 232, 255]);
   const [hx, hy] = at(160, 156);
-  fillEllipse(pixels, width, height, hx, hy, 86 * sx, 80 * sy, [28, 66, 130, 255]);
-  fillEllipse(pixels, width, height, hx, hy - 4 * sy, 74 * sx, 68 * sy, [255, 224, 196, 255]);
-  fillEllipse(pixels, width, height, hx, hy - 28 * sy, 76 * sx, 42 * sy, [47, 99, 184, 255]);
+  fillEllipse(pixels, width, hx, hy, 86 * sx, 80 * sy, [28, 66, 130, 255]);
+  fillEllipse(pixels, width, hx, hy - 4 * sy, 74 * sx, 68 * sy, [255, 224, 196, 255]);
+  fillEllipse(pixels, width, hx, hy - 28 * sy, 76 * sx, 42 * sy, [47, 99, 184, 255]);
   for (const eye of [128, 192]) {
     const [ex, ey] = at(eye, 156);
-    fillEllipse(pixels, width, height, ex, ey, 10 * sx, 14 * sy, [28, 36, 48, 255]);
-    fillEllipse(pixels, width, height, ex + 3 * sx, ey - 4 * sy, 3 * sx, 3 * sy, [255, 255, 255, 255]);
+    fillEllipse(pixels, width, ex, ey, 10 * sx, 14 * sy, [28, 36, 48, 255]);
+    fillEllipse(pixels, width, ex + 3 * sx, ey - 4 * sy, 3 * sx, 3 * sy, [255, 255, 255, 255]);
   }
   const [mx, my] = at(160, 188);
   if (mouthOpen) {
-    fillEllipse(pixels, width, height, mx, my, 18 * sx, 12 * sy, [196, 78, 92, 255]);
+    fillEllipse(pixels, width, mx, my, 18 * sx, 12 * sy, [196, 78, 92, 255]);
   } else {
-    fillEllipse(pixels, width, height, mx, my, 16 * sx, 4 * sy, [120, 72, 78, 255]);
+    fillEllipse(pixels, width, mx, my, 16 * sx, 4 * sy, [120, 72, 78, 255]);
   }
   return encodePng(width, height, pixels);
 }

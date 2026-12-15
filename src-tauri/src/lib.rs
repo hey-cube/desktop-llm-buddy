@@ -118,12 +118,7 @@ fn get_settings(state: State<Arc<Shared>>) -> Settings {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<Arc<Shared>>, settings: Settings) -> Result<Settings, String> {
-    let settings = settings.sanitized()?;
-    settings::save(&state.paths.settings, &settings)?;
-    apply_window(&app, &settings);
-    *state.settings.lock().expect("settings") = settings.clone();
-    voice::publish_images(&app);
-    Ok(settings)
+    commit_settings(&app, state.inner(), settings)
 }
 
 #[tauri::command]
@@ -164,9 +159,14 @@ async fn pick_character_dir(app: AppHandle, state: State<'_, Arc<Shared>>) -> Re
     };
     let mut settings = state.settings.lock().expect("settings").clone();
     settings.character_dir = Some(path.to_string_lossy().into_owned());
+    commit_settings(&app, state.inner(), settings).map(Some)
+}
+
+fn commit_settings(app: &AppHandle, state: &Shared, settings: Settings) -> Result<Settings, String> {
     let settings = settings.sanitized()?;
     settings::save(&state.paths.settings, &settings)?;
+    apply_window(app, &settings);
     *state.settings.lock().expect("settings") = settings.clone();
-    voice::publish_images(&app);
-    Ok(Some(settings))
+    voice::publish_images(app);
+    Ok(settings)
 }

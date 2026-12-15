@@ -1,5 +1,5 @@
 use crate::paths;
-use crate::speech::{self, Turn};
+use crate::speech;
 use crate::tts::Speaker;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
@@ -225,16 +225,6 @@ fn text_of(value: &Value) -> Option<String> {
 
 fn clip(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
-}
-
-pub fn prompt_for(
-    first_person: &str,
-    address: &str,
-    facts: &[String],
-    turns: &[Turn],
-    utterance: &str,
-) -> String {
-    speech::build_prompt(first_person, address, facts, turns, utterance)
 }
 
 #[cfg(test)]

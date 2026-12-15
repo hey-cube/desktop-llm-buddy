@@ -50,10 +50,23 @@ pub fn cleanup_temp(dir: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("utt-") || name.starts_with("say-") {
+        if name.starts_with("utt-") {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+pub fn quarantine(path: &Path) {
+    let _ = fs::rename(path, path.with_extension("json.bad"));
+}
+
+pub fn store_json(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let temp = path.with_extension("json.tmp");
+    fs::write(&temp, text).map_err(|err| err.to_string())?;
+    fs::rename(&temp, path).map_err(|err| err.to_string())
 }
 
 pub fn hide(command: &mut Command) {

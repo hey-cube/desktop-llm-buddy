@@ -1,4 +1,5 @@
 use crate::character;
+use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -62,7 +63,7 @@ pub fn load(path: &Path) -> Settings {
         return Settings::default();
     };
     let Ok(settings) = serde_json::from_str::<Settings>(&text) else {
-        let _ = fs::rename(path, path.with_extension("json.bad"));
+        paths::quarantine(path);
         return Settings::default();
     };
     if let Ok(settings) = settings.clone().sanitized() {
@@ -74,11 +75,6 @@ pub fn load(path: &Path) -> Settings {
 }
 
 pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
     let text = serde_json::to_string_pretty(settings).map_err(|err| err.to_string())?;
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, text).map_err(|err| err.to_string())?;
-    fs::rename(&temp, path).map_err(|err| err.to_string())
+    paths::store_json(path, &text)
 }

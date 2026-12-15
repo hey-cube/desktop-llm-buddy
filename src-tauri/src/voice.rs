@@ -64,19 +64,25 @@ pub struct Shared {
 pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
     enum Next {
         Listen,
-        Finish(Option<Recording>, Cancel),
+        Finish(Recording, Cancel),
         Note(String),
     }
     let next = {
         let mut voice = shared.voice.lock().expect("voice");
         match voice.phase {
-            Phase::Listening => {
-                let recording = voice.listen.take();
-                voice.phase = Phase::Thinking;
-                voice.caption = "音声認識の準備をしています".to_string();
-                let cancel = voice.cancel.clone();
-                Next::Finish(recording, cancel)
-            }
+            Phase::Listening => match voice.listen.take() {
+                Some(recording) => {
+                    voice.phase = Phase::Thinking;
+                    voice.caption = "音声認識の準備をしています".to_string();
+                    let cancel = voice.cancel.clone();
+                    Next::Finish(recording, cancel)
+                }
+                None => {
+                    voice.phase = Phase::Idle;
+                    voice.caption = "録音がありません".to_string();
+                    Next::Note(voice.caption.clone())
+                }
+            },
             Phase::Idle | Phase::Thinking | Phase::Speaking => {
                 voice.cancel.cancel();
                 stop_processes(&mut voice);
@@ -113,11 +119,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
     }
 }
 
-fn finish_turn(app: &AppHandle, shared: &Shared, recording: Option<Recording>, cancel: Cancel) {
-    let Some(recording) = recording else {
-        show(app, shared, &cancel, Phase::Idle, "録音がありません");
-        return;
-    };
+fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: Cancel) {
     let recorded = match recording.stop() {
         Ok(recorded) => recorded,
         Err(err) => {
@@ -173,7 +175,7 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Option<Recording>, c
     let settings = shared.settings.lock().expect("settings").clone();
     let facts = shared.memory.lock().expect("memory").facts.clone();
     let turns = shared.session.lock().expect("session").turns().to_vec();
-    let prompt = agent::prompt_for(
+    let prompt = crate::speech::build_prompt(
         &settings.first_person,
         &settings.address,
         &facts,

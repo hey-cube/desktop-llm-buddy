@@ -1,3 +1,4 @@
+use crate::paths;
 use crate::speech;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -40,18 +41,13 @@ pub fn load(path: &Path) -> Memory {
             memory
         }
         Err(_) => {
-            let _ = fs::rename(path, path.with_extension("json.bad"));
+            paths::quarantine(path);
             Memory::default()
         }
     }
 }
 
 fn save(path: &Path, memory: &Memory) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
     let text = serde_json::to_string_pretty(memory).map_err(|err| err.to_string())?;
-    let temp = path.with_extension("json.tmp");
-    fs::write(&temp, text).map_err(|err| err.to_string())?;
-    fs::rename(&temp, path).map_err(|err| err.to_string())
+    paths::store_json(path, &text)
 }

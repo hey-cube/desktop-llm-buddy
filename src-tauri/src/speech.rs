@@ -80,7 +80,10 @@ pub fn push_delta(buffer: &mut String, delta: &str) -> Vec<String> {
     buffer.push_str(delta);
     let mut sentences = Vec::new();
     while let Some(index) = sentence_end(buffer) {
-        let end = index + buffer[index..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(0);
+        let Some(delimiter) = buffer[index..].chars().next() else {
+            break;
+        };
+        let end = index + delimiter.len_utf8();
         let raw: String = buffer.drain(..end).collect();
         let cleaned = clean_speech(&raw);
         if !cleaned.is_empty() {

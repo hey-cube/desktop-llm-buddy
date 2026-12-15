@@ -25,13 +25,18 @@ const talkLabel: Record<Phase, string> = {
 let images: CharacterImages | null = null;
 
 function applyState(state: BuddyState): void {
-  if (!figure || !status || !caption || !talk || !images) {
-    return;
+  if (figure && images) {
+    figure.src = state.phase === "speaking" ? images.talk : images.idle;
   }
-  figure.src = state.phase === "speaking" ? images.talk : images.idle;
-  status.textContent = statusLabel[state.phase];
-  caption.textContent = state.caption;
-  talk.textContent = talkLabel[state.phase];
+  if (status) {
+    status.textContent = statusLabel[state.phase];
+  }
+  if (caption) {
+    caption.textContent = state.caption;
+  }
+  if (talk) {
+    talk.textContent = talkLabel[state.phase];
+  }
 }
 
 async function loadImages(): Promise<void> {

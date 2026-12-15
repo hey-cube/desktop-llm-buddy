@@ -1,7 +1,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -206,7 +206,8 @@ pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 pub fn write_wav(path: &Path, samples: &[f32], sample_rate: u32) -> Result<(), String> {
-    let mut file = File::create(path).map_err(|err| err.to_string())?;
+    let file = File::create(path).map_err(|err| err.to_string())?;
+    let mut file = BufWriter::new(file);
     let data_len = (samples.len() * 2) as u32;
     let byte_rate = sample_rate * 2;
     file.write_all(b"RIFF").map_err(|err| err.to_string())?;
@@ -225,7 +226,7 @@ pub fn write_wav(path: &Path, samples: &[f32], sample_rate: u32) -> Result<(), S
         let value = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
         file.write_all(&value.to_le_bytes()).map_err(|err| err.to_string())?;
     }
-    Ok(())
+    file.flush().map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
