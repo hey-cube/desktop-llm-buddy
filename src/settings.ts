@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Settings } from "./types";
 
 const volume = document.querySelector<HTMLInputElement>("#volume");
@@ -130,6 +131,10 @@ async function addFact(): Promise<void> {
   fact.value = "";
   renderFacts(items);
 }
+
+document.querySelector("#close-settings")?.addEventListener("click", () => {
+  void getCurrentWindow().destroy();
+});
 
 document.querySelector("#add-fact")?.addEventListener("click", () => {
   void addFact().catch(showError);

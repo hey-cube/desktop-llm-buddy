@@ -12,7 +12,10 @@ mod voice;
 use settings::Settings;
 use std::sync::Arc;
 use tauri::window::Color;
-use tauri::{AppHandle, LogicalSize, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalSize, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use voice::{Shared, VoiceControl};
 
 pub fn run() {
@@ -93,22 +96,50 @@ fn toggle_talk(app: AppHandle, state: State<Arc<Shared>>) {
 }
 
 #[tauri::command]
-fn open_settings(app: AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
+async fn open_settings(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("character") {
+        let _ = window.set_always_on_top(false);
     }
-    WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
+    if let Some(window) = app.get_webview_window("settings") {
+        return show_settings(&window);
+    }
+    let window = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
         .title("設定")
         .inner_size(440.0, 720.0)
         .min_inner_size(360.0, 520.0)
         .resizable(true)
+        .decorations(true)
+        .closable(true)
+        .transparent(false)
+        .shadow(true)
+        .always_on_top(true)
+        .focused(true)
         .center()
+        .background_color(Color(246, 243, 238, 255))
         .build()
         .map_err(|err| err.to_string())?;
-    Ok(())
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            restore_character_layer(&handle);
+        }
+    });
+    show_settings(&window)
+}
+
+fn show_settings(window: &WebviewWindow) -> Result<(), String> {
+    let _ = window.set_always_on_top(true);
+    let _ = window.unminimize();
+    let _ = window.show();
+    window.set_focus().map_err(|err| err.to_string())
+}
+
+fn restore_character_layer(app: &AppHandle) {
+    let Some(shared) = app.try_state::<Arc<Shared>>() else {
+        return;
+    };
+    let settings = shared.settings.lock().expect("settings");
+    apply_window(app, &settings);
 }
 
 #[tauri::command]
