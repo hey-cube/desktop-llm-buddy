@@ -12,6 +12,7 @@ export interface Settings {
 export interface BuddyState {
   phase: Phase;
   caption: string;
+  seq: number;
 }
 
 export interface CharacterImages {

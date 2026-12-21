@@ -156,8 +156,17 @@ fn get_settings(state: State<Arc<Shared>>) -> Settings {
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, state: State<Arc<Shared>>, settings: Settings) -> Result<Settings, String> {
-    commit_settings(&app, state.inner(), settings)
+async fn save_settings(app: AppHandle, state: State<'_, Arc<Shared>>, settings: Settings) -> Result<Settings, String> {
+    let shared = state.inner().clone();
+    let settings = tauri::async_runtime::spawn_blocking(move || {
+        let settings = settings.sanitized()?;
+        settings::save(&shared.paths.settings, &settings)?;
+        Ok::<Settings, String>(settings)
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    apply_saved(&app, state.inner(), &settings);
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -204,8 +213,12 @@ async fn pick_character_dir(app: AppHandle, state: State<'_, Arc<Shared>>) -> Re
 fn commit_settings(app: &AppHandle, state: &Shared, settings: Settings) -> Result<Settings, String> {
     let settings = settings.sanitized()?;
     settings::save(&state.paths.settings, &settings)?;
-    apply_window(app, &settings);
+    apply_saved(app, state, &settings);
+    Ok(settings)
+}
+
+fn apply_saved(app: &AppHandle, state: &Shared, settings: &Settings) {
+    apply_window(app, settings);
     *state.settings.lock().expect("settings") = settings.clone();
     voice::publish_images(app);
-    Ok(settings)
 }

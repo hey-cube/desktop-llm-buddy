@@ -17,16 +17,22 @@ impl Memory {
             return Err("記憶は30件までです".into());
         }
         let fact = speech::validate_fact(&fact)?;
-        self.facts.push(fact);
-        save(path, self)
+        let mut next = self.clone();
+        next.facts.push(fact);
+        save(path, &next)?;
+        *self = next;
+        Ok(())
     }
 
     pub fn delete(&mut self, index: usize, path: &Path) -> Result<(), String> {
         if index >= self.facts.len() {
             return Err("その記憶はありません".into());
         }
-        self.facts.remove(index);
-        save(path, self)
+        let mut next = self.clone();
+        next.facts.remove(index);
+        save(path, &next)?;
+        *self = next;
+        Ok(())
     }
 }
 

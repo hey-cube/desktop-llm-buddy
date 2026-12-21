@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
 static UTTERANCE: AtomicU64 = AtomicU64::new(1);
+static VIEW_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,6 +29,7 @@ pub enum Phase {
 pub struct BuddyView {
     pub phase: Phase,
     pub caption: String,
+    pub seq: u64,
 }
 
 pub struct VoiceControl {
@@ -68,7 +70,48 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Finish(Recording, Cancel),
         Note(String),
     }
-    let next = {
+    let start_listen = {
+        let mut voice = shared.voice.lock().expect("voice");
+        match voice.phase {
+            Phase::Listening => false,
+            Phase::Idle | Phase::Thinking | Phase::Speaking => {
+                voice.cancel.cancel();
+                stop_processes(&mut voice);
+                if agent::locate().is_none() {
+                    voice.phase = Phase::Idle;
+                    voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    };
+    let next = if start_listen {
+        match audio::start() {
+            Ok((recording, failed)) => {
+                let mut voice = shared.voice.lock().expect("voice");
+                if voice.phase == Phase::Listening {
+                    drop(voice);
+                    drop(recording);
+                    Next::Listen
+                } else {
+                    voice.cancel = Cancel::new();
+                    voice.phase = Phase::Listening;
+                    voice.caption.clear();
+                    voice.listen = Some(recording);
+                    watch_recording(app, shared, voice.cancel.clone(), failed);
+                    Next::Listen
+                }
+            }
+            Err(err) => {
+                let mut voice = shared.voice.lock().expect("voice");
+                voice.phase = Phase::Idle;
+                voice.caption = err.clone();
+                Next::Note(err)
+            }
+        }
+    } else {
         let mut voice = shared.voice.lock().expect("voice");
         match voice.phase {
             Phase::Listening => match voice.listen.take() {
@@ -84,31 +127,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     Next::Note(voice.caption.clone())
                 }
             },
-            Phase::Idle | Phase::Thinking | Phase::Speaking => {
-                voice.cancel.cancel();
-                stop_processes(&mut voice);
-                if agent::locate().is_none() {
-                    voice.phase = Phase::Idle;
-                    voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
-                    Next::Note(voice.caption.clone())
-                } else {
-                    match audio::start() {
-                        Ok((recording, failed)) => {
-                            voice.cancel = Cancel::new();
-                            voice.phase = Phase::Listening;
-                            voice.caption.clear();
-                            voice.listen = Some(recording);
-                            watch_recording(app, shared, voice.cancel.clone(), failed);
-                            Next::Listen
-                        }
-                        Err(err) => {
-                            voice.phase = Phase::Idle;
-                            voice.caption = err.clone();
-                            Next::Note(err)
-                        }
-                    }
-                }
-            }
+            Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note(voice.caption.clone()),
         }
     };
     match next {
@@ -166,7 +185,9 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         show(app, shared, &cancel, Phase::Idle, "聞き取れませんでした");
         return;
     }
-    show(app, shared, &cancel, Phase::Thinking, &transcript);
+    if !show(app, shared, &cancel, Phase::Thinking, &transcript) {
+        return;
+    }
     if let Some(fact) = crate::speech::explicit_fact(&transcript) {
         let mut memory = shared.memory.lock().expect("memory");
         if let Err(err) = memory.add(fact, &shared.paths.memory) {
@@ -310,6 +331,7 @@ pub fn emit(app: &AppHandle, phase: Phase, caption: &str) {
         BuddyView {
             phase,
             caption: caption.to_string(),
+            seq: VIEW_SEQ.fetch_add(1, Ordering::Relaxed),
         },
     );
 }
@@ -323,6 +345,7 @@ pub fn current_view(shared: &Shared) -> BuddyView {
     BuddyView {
         phase: voice.phase,
         caption: voice.caption.clone(),
+        seq: VIEW_SEQ.load(Ordering::Relaxed),
     }
 }
 

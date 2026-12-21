@@ -23,8 +23,13 @@ const talkLabel: Record<Phase, string> = {
 };
 
 let images: CharacterImages | null = null;
+let seenSeq = 0;
 
 function applyState(state: BuddyState): void {
+  if (state.seq < seenSeq) {
+    return;
+  }
+  seenSeq = state.seq;
   if (figure && images) {
     figure.src = state.phase === "speaking" ? images.talk : images.idle;
   }
