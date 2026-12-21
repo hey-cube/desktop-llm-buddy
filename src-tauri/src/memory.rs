@@ -24,10 +24,14 @@ impl Memory {
         Ok(())
     }
 
-    pub fn delete(&mut self, index: usize, path: &Path) -> Result<(), String> {
-        if index >= self.facts.len() {
+    pub fn delete(&mut self, index: usize, fact: &str, path: &Path) -> Result<(), String> {
+        let index = if self.facts.get(index).map(String::as_str) == Some(fact) {
+            index
+        } else if let Some(found) = self.facts.iter().position(|item| item == fact) {
+            found
+        } else {
             return Err("その記憶はありません".into());
-        }
+        };
         let mut next = self.clone();
         next.facts.remove(index);
         save(path, &next)?;

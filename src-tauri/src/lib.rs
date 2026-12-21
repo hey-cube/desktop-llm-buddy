@@ -189,9 +189,9 @@ fn add_memory(state: State<Arc<Shared>>, fact: String) -> Result<Vec<String>, St
 }
 
 #[tauri::command]
-fn delete_memory(state: State<Arc<Shared>>, index: usize) -> Result<Vec<String>, String> {
+fn delete_memory(state: State<Arc<Shared>>, index: usize, fact: String) -> Result<Vec<String>, String> {
     let mut memory = state.memory.lock().expect("memory");
-    memory.delete(index, &state.paths.memory)?;
+    memory.delete(index, &fact, &state.paths.memory)?;
     Ok(memory.facts.clone())
 }
 

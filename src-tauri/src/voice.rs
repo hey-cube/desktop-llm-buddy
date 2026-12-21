@@ -38,6 +38,7 @@ pub struct VoiceControl {
     pub agent_pid: Option<u32>,
     pub tts_pid: Option<u32>,
     pub start_id: u64,
+    pub starting: bool,
     pub seq: u64,
 }
 
@@ -51,6 +52,7 @@ impl Default for VoiceControl {
             agent_pid: None,
             tts_pid: None,
             start_id: 0,
+            starting: false,
             seq: 0,
         }
     }
@@ -75,22 +77,33 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
     }
     let start_id = {
         let mut voice = shared.voice.lock().expect("voice");
-        match voice.phase {
-            Phase::Listening => None,
-            Phase::Idle | Phase::Thinking | Phase::Speaking => {
-                voice.cancel.cancel();
-                stop_processes(&mut voice);
-                if agent::locate().is_none() {
-                    voice.phase = Phase::Idle;
-                    voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
-                    touch(&mut voice);
-                    None
-                } else {
-                    voice.start_id = voice.start_id.wrapping_add(1);
-                    voice.phase = Phase::Thinking;
-                    voice.caption = "マイクを準備しています".to_string();
-                    touch(&mut voice);
-                    Some(voice.start_id)
+        if voice.starting {
+            voice.cancel.cancel();
+            stop_processes(&mut voice);
+            voice.start_id = voice.start_id.wrapping_add(1);
+            voice.phase = Phase::Idle;
+            voice.caption.clear();
+            touch(&mut voice);
+            None
+        } else {
+            match voice.phase {
+                Phase::Listening => None,
+                Phase::Idle | Phase::Thinking | Phase::Speaking => {
+                    voice.cancel.cancel();
+                    stop_processes(&mut voice);
+                    if agent::locate().is_none() {
+                        voice.phase = Phase::Idle;
+                        voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
+                        touch(&mut voice);
+                        None
+                    } else {
+                        voice.start_id = voice.start_id.wrapping_add(1);
+                        voice.starting = true;
+                        voice.phase = Phase::Thinking;
+                        voice.caption = "マイクを準備しています".to_string();
+                        touch(&mut voice);
+                        Some(voice.start_id)
+                    }
                 }
             }
         }
@@ -99,6 +112,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         match audio::start() {
             Ok((recording, failed)) => {
                 let mut voice = shared.voice.lock().expect("voice");
+                voice.starting = false;
                 if voice.start_id != start_id {
                     drop(voice);
                     drop(recording);
@@ -115,6 +129,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
             }
             Err(err) => {
                 let mut voice = shared.voice.lock().expect("voice");
+                voice.starting = false;
                 if voice.start_id == start_id {
                     voice.phase = Phase::Idle;
                     voice.caption = err;
@@ -243,13 +258,18 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         );
         return;
     };
-    let model = match cached_model(shared, &program) {
+    let model = match cached_model(shared, &program, &cancel) {
         Ok(model) => model,
         Err(err) => {
-            show(app, shared, &cancel, Phase::Idle, &err);
+            if !cancel.is_cancelled() {
+                show(app, shared, &cancel, Phase::Idle, &err);
+            }
             return;
         }
     };
+    if cancel.is_cancelled() {
+        return;
+    }
     if !show(app, shared, &cancel, Phase::Speaking, &transcript) {
         return;
     }
@@ -279,12 +299,14 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
     }
 }
 
-fn cached_model(shared: &Shared, program: &std::path::Path) -> Result<String, String> {
+fn cached_model(shared: &Shared, program: &std::path::Path, cancel: &Cancel) -> Result<String, String> {
     let mut slot = shared.model.lock().expect("model");
     if let Some(model) = slot.clone() {
         return Ok(model);
     }
-    let model = agent::resolve_model(program)?;
+    let model = agent::resolve_model(program, cancel, &mut |pid| {
+        store_pid(shared, cancel, true, pid);
+    })?;
     *slot = Some(model.clone());
     Ok(model)
 }

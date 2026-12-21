@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 pub struct Cancel {
@@ -58,20 +59,70 @@ pub fn locate() -> Option<PathBuf> {
     None
 }
 
-pub fn resolve_model(program: &Path) -> Result<String, String> {
+pub fn resolve_model(
+    program: &Path,
+    cancel: &Cancel,
+    on_pid: &mut dyn FnMut(u32),
+) -> Result<String, String> {
     let mut command = Command::new(program);
-    command.arg("--list-models").stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .arg("--list-models")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     paths::hide(&mut command);
-    let output = command
-        .output()
+    let mut child = command
+        .spawn()
         .map_err(|err| format!("Cursor CLI のモデル一覧を取得できません: {err}"))?;
+    on_pid(child.id());
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let stdout_text = thread::spawn(move || read_pipe(stdout));
+    let stderr_text = thread::spawn(move || read_pipe(stderr));
+    let started = Instant::now();
+    let status = loop {
+        if cancel.is_cancelled() {
+            stop_child(&mut child);
+            let _ = stdout_text.join();
+            let _ = stderr_text.join();
+            return Err("止めました".into());
+        }
+        if started.elapsed() > Duration::from_secs(30) {
+            stop_child(&mut child);
+            let _ = stdout_text.join();
+            let _ = stderr_text.join();
+            return Err("Cursor CLI のモデル一覧が時間内に終わりませんでした".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(err) => {
+                stop_child(&mut child);
+                let _ = stdout_text.join();
+                let _ = stderr_text.join();
+                return Err(format!("Cursor CLI のモデル一覧を取得できません: {err}"));
+            }
+        }
+    };
     let text = format!(
         "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        stdout_text.join().unwrap_or_default(),
+        stderr_text.join().unwrap_or_default()
     );
+    if !status.success() && speech::model_ids(&text).is_empty() {
+        return Err("Cursor CLI のモデル一覧を取得できません".into());
+    }
     speech::choose_model(&speech::model_ids(&text))
         .ok_or_else(|| "Grok 4.7 を Cursor CLI のモデル一覧から見つけられません".to_string())
+}
+
+fn read_pipe(pipe: Option<impl Read>) -> String {
+    let Some(pipe) = pipe else {
+        return String::new();
+    };
+    let mut text = String::new();
+    let _ = BufReader::new(pipe).read_to_string(&mut text);
+    text
 }
 
 pub fn converse(

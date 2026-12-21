@@ -75,6 +75,8 @@ pub fn start() -> Result<(Recording, Receiver<String>), String> {
         }
         Err(_) => {
             let _ = stop_tx.send(());
+            OPEN_GEN.fetch_add(1, Ordering::SeqCst);
+            OPENING.store(false, Ordering::SeqCst);
             Err("マイクの準備が時間内に終わりませんでした".into())
         }
     }

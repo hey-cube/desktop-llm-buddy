@@ -33,7 +33,9 @@ function renderFacts(items: string[]): void {
     remove.type = "button";
     remove.textContent = "削除";
     remove.addEventListener("click", () => {
-      void invoke<string[]>("delete_memory", { index }).then(renderFacts).catch(showError);
+      void enqueue(async () => {
+        renderFacts(await invoke<string[]>("delete_memory", { index, fact: item }));
+      }).catch(showError);
     });
     row.append(text, remove);
     facts.append(row);
