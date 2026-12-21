@@ -74,10 +74,15 @@ pub fn run() {
 }
 
 fn apply_window(app: &AppHandle, settings: &Settings) {
+    let settings_open = app.get_webview_window("settings").is_some();
+    set_character_window(app, settings, settings.always_on_top && !settings_open);
+}
+
+fn set_character_window(app: &AppHandle, settings: &Settings, always_on_top: bool) {
     let Some(window) = app.get_webview_window("character") else {
         return;
     };
-    let _ = window.set_always_on_top(settings.always_on_top);
+    let _ = window.set_always_on_top(always_on_top);
     let _ = window.set_size(LogicalSize::new(
         320.0 * f64::from(settings.scale),
         460.0 * f64::from(settings.scale),
@@ -139,7 +144,7 @@ fn restore_character_layer(app: &AppHandle) {
         return;
     };
     let settings = shared.settings.lock().expect("settings");
-    apply_window(app, &settings);
+    set_character_window(app, &settings, settings.always_on_top);
 }
 
 #[tauri::command]

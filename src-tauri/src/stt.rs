@@ -37,7 +37,7 @@ impl Stt {
         let mut command = Command::new("node");
         command
             .arg(&script)
-            .current_dir(paths::repo_root())
+            .current_dir(paths::runtime_root())
             .env("BUDDY_MODEL_CACHE", &paths.models)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

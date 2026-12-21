@@ -66,7 +66,34 @@ pub fn store_json(path: &Path, text: &str) -> Result<(), String> {
     }
     let temp = path.with_extension("json.tmp");
     fs::write(&temp, text).map_err(|err| err.to_string())?;
-    fs::rename(&temp, path).map_err(|err| err.to_string())
+    replace_file(&temp, path).map_err(|err| err.to_string())
+}
+
+fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        if to.exists() {
+            let backup = to.with_extension("json.bak");
+            let _ = fs::remove_file(&backup);
+            fs::rename(to, &backup)?;
+            match fs::rename(from, to) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(err) => {
+                    let _ = fs::rename(&backup, to);
+                    Err(err)
+                }
+            }
+        } else {
+            fs::rename(from, to)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to)
+    }
 }
 
 pub fn hide(command: &mut Command) {
@@ -82,6 +109,41 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
+fn sidecar_script_in(root: &Path) -> PathBuf {
+    root.join("sidecar").join("transcribe.mjs")
+}
+
+pub fn runtime_root() -> PathBuf {
+    let repo = repo_root();
+    if sidecar_script_in(&repo).is_file() {
+        return repo;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if sidecar_script_in(dir).is_file() {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    repo
+}
+
 pub fn sidecar_script() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sidecar/transcribe.mjs")
+    sidecar_script_in(&runtime_root())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_json_replaces_an_existing_file() {
+        let path = std::env::temp_dir().join(format!("buddy-store-{}.json", std::process::id()));
+        store_json(&path, "{\"n\":1}").unwrap();
+        store_json(&path, "{\"n\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"n\":2}");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("json.tmp"));
+        let _ = fs::remove_file(path.with_extension("json.bak"));
+    }
 }

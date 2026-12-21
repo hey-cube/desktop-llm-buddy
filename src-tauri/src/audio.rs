@@ -97,7 +97,7 @@ fn record_on_audio_thread(ready_tx: Sender<Result<(), String>>, stop_rx: Receive
             return Err(err);
         }
     };
-    let _ = stop_rx.recv_timeout(Duration::from_secs(30));
+    let _ = stop_rx.recv();
     drop(stream);
     if let Some(err) = err_message.lock().map(|guard| guard.clone()).ok().flatten() {
         return Err(format!("マイクの録音に失敗しました: {err}"));

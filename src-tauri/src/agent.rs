@@ -125,10 +125,13 @@ pub fn converse(
     let mut buffer = String::new();
     let mut count = 0;
     for line in BufReader::new(stdout).lines() {
-        if cancel.is_cancelled() || count >= 4 {
+        if cancel.is_cancelled() {
             break;
         }
         let line = line.map_err(|err| err.to_string())?;
+        if count >= 4 {
+            continue;
+        }
         if let Some(delta) = delta_from_line(&line) {
             for sentence in speech::push_delta(&mut buffer, &delta) {
                 if count >= 4 {
