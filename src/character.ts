@@ -61,7 +61,7 @@ if (settings) {
 }
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === " " && event.target === document.body) {
+  if (event.key === " " && event.target === document.body && !event.repeat) {
     event.preventDefault();
     void invoke("toggle_talk");
   }

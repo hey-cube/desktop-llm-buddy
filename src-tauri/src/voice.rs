@@ -71,6 +71,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Listen,
         Finish(Recording, Cancel),
         Note(String),
+        Skip,
     }
     let start_id = {
         let mut voice = shared.voice.lock().expect("voice");
@@ -99,7 +100,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 if voice.start_id != start_id {
                     drop(voice);
                     drop(recording);
-                    Next::Listen
+                    Next::Skip
                 } else {
                     voice.cancel = Cancel::new();
                     voice.phase = Phase::Listening;
@@ -116,7 +117,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     voice.caption = err.clone();
                     Next::Note(err)
                 } else {
-                    Next::Listen
+                    Next::Skip
                 }
             }
         }
@@ -149,6 +150,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
             emit(app, Phase::Thinking, "音声認識の準備をしています");
             finish_turn(app, shared, recording, cancel);
         }
+        Next::Skip => {}
     }
 }
 

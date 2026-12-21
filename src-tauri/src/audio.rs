@@ -61,7 +61,6 @@ pub fn start() -> Result<(Recording, Receiver<String>), String> {
         }
         Err(_) => {
             let _ = stop_tx.send(());
-            let _ = handle.join();
             Err("マイクの準備が時間内に終わりませんでした".into())
         }
     }

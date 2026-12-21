@@ -58,8 +58,14 @@ function fill(settings: Settings): void {
 
 let saveChain = Promise.resolve();
 
+function enqueue(task: () => Promise<void>): Promise<void> {
+  const run = saveChain.then(task);
+  saveChain = run.catch(() => undefined);
+  return run;
+}
+
 function save(partial: Partial<Settings>): Promise<void> {
-  const run = saveChain.then(async () => {
+  return enqueue(async () => {
     const current = await invoke<Settings>("get_settings");
     const next = await invoke<Settings>("save_settings", { settings: { ...current, ...partial } });
     fill(next);
@@ -67,8 +73,6 @@ function save(partial: Partial<Settings>): Promise<void> {
       message.textContent = "";
     }
   });
-  saveChain = run.catch(() => undefined);
-  return run;
 }
 
 function bindPercent(
@@ -109,16 +113,15 @@ for (const input of [firstPerson, address]) {
 }
 
 document.querySelector("#pick-character")?.addEventListener("click", () => {
-  void invoke<Settings | null>("pick_character_dir")
-    .then((settings) => {
-      if (settings) {
-        fill(settings);
-      }
-      if (message) {
-        message.textContent = "";
-      }
-    })
-    .catch(showError);
+  void enqueue(async () => {
+    const settings = await invoke<Settings | null>("pick_character_dir");
+    if (settings) {
+      fill(settings);
+    }
+    if (message) {
+      message.textContent = "";
+    }
+  }).catch(showError);
 });
 
 document.querySelector("#reset-character")?.addEventListener("click", () => {
