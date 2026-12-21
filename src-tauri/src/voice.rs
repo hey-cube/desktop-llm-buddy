@@ -339,6 +339,7 @@ fn stop_processes(voice: &mut VoiceControl) {
     if let Some(pid) = voice.tts_pid.take() {
         agent::kill_pid(pid);
     }
+    crate::stt::kill_running();
     voice.listen.take();
 }
 

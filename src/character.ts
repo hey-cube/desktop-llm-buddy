@@ -23,13 +23,13 @@ const talkLabel: Record<Phase, string> = {
 };
 
 let images: CharacterImages | null = null;
-let seenSeq = 0;
+let seenSeq = -1;
 
-function applyState(state: BuddyState): void {
-  if (state.seq <= seenSeq) {
+function applyState(state: BuddyState, force = false): void {
+  if (!force && state.seq <= seenSeq) {
     return;
   }
-  seenSeq = state.seq;
+  seenSeq = Math.max(seenSeq, state.seq);
   if (figure && images) {
     figure.src = state.phase === "speaking" ? images.talk : images.idle;
   }
@@ -72,7 +72,7 @@ await listen<BuddyState>("buddy-state", (event) => {
 });
 await listen("character-updated", async () => {
   await loadImages();
-  applyState(await invoke<BuddyState>("buddy_state"));
+  applyState(await invoke<BuddyState>("buddy_state"), true);
 });
 await loadImages();
 applyState(await invoke<BuddyState>("buddy_state"));

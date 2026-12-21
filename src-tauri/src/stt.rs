@@ -5,6 +5,18 @@ use std::process::{Child, ChildStderr, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+
+pub fn kill_running() {
+    let pid = RUNNING.swap(0, Ordering::SeqCst);
+    if pid != 0 {
+        crate::agent::kill_pid(pid as u32);
+    }
+}
+
+fn forget_pid(pid: u32) {
+    let _ = RUNNING.compare_exchange(pid as u64, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
 
 struct Pipe {
     child: Child,
@@ -25,8 +37,10 @@ impl Default for Stt {
 impl Drop for Stt {
     fn drop(&mut self) {
         if let Some(pipe) = self.pipe.as_mut() {
-            crate::agent::kill_pid(pipe.child.id());
+            let pid = pipe.child.id();
+            crate::agent::kill_pid(pid);
             let _ = pipe.child.wait();
+            forget_pid(pid);
         }
     }
 }
@@ -37,6 +51,7 @@ impl Stt {
             if pipe.child.try_wait().ok().flatten().is_none() {
                 return Ok(());
             }
+            forget_pid(pipe.child.id());
         }
         self.pipe = None;
         let script = paths::sidecar_script();
@@ -57,13 +72,16 @@ impl Stt {
         })?;
         let stdin = child.stdin.take().ok_or("音声認識の入力を開けません")?;
         let stderr = child.stderr.take().ok_or("音声認識の出力を開けません")?;
+        let pid = child.id();
         self.pipe = Some(Pipe {
             child,
             stdin,
             stderr: BufReader::new(stderr),
         });
+        RUNNING.store(pid as u64, Ordering::SeqCst);
         let ready = self.read_message()?;
         if ready.get("type").and_then(|value| value.as_str()) != Some("ready") {
+            forget_pid(pid);
             self.pipe = None;
             let message = ready
                 .get("message")
@@ -129,6 +147,9 @@ impl Stt {
                 continue;
             };
             return serde_json::from_str(payload).map_err(|_| "音声認識の応答が壊れています".to_string());
+        }
+        if let Some(pipe) = self.pipe.as_ref() {
+            forget_pid(pipe.child.id());
         }
         self.pipe = None;
         Err("音声認識が終了しました".into())
