@@ -70,7 +70,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
     enum Next {
         Listen,
         Finish(Recording, Cancel),
-        Note(String),
+        Note,
         Skip,
     }
     let start_id = {
@@ -114,8 +114,8 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 let mut voice = shared.voice.lock().expect("voice");
                 if voice.start_id == start_id {
                     voice.phase = Phase::Idle;
-                    voice.caption = err.clone();
-                    Next::Note(err)
+                    voice.caption = err;
+                    Next::Note
                 } else {
                     Next::Skip
                 }
@@ -134,23 +134,19 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 None => {
                     voice.phase = Phase::Idle;
                     voice.caption = "録音がありません".to_string();
-                    Next::Note(voice.caption.clone())
+                    Next::Note
                 }
             },
-            Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note(voice.caption.clone()),
+            Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note,
         }
     };
     match next {
-        Next::Listen => emit(app, Phase::Listening, ""),
-        Next::Note(message) => {
-            let phase = shared.voice.lock().expect("voice").phase;
-            emit(app, phase, &message);
-        }
         Next::Finish(recording, cancel) => {
-            emit(app, Phase::Thinking, "音声認識の準備をしています");
+            emit_current(app, shared);
             finish_turn(app, shared, recording, cancel);
         }
         Next::Skip => {}
+        Next::Listen | Next::Note => emit_current(app, shared),
     }
 }
 
@@ -349,6 +345,11 @@ fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption
     }
     emit(app, phase, caption);
     true
+}
+
+fn emit_current(app: &AppHandle, shared: &Shared) {
+    let voice = shared.voice.lock().expect("voice");
+    emit(app, voice.phase, &voice.caption);
 }
 
 pub fn emit(app: &AppHandle, phase: Phase, caption: &str) {

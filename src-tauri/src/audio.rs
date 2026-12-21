@@ -4,9 +4,12 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+static OPENING: AtomicBool = AtomicBool::new(false);
 
 pub struct Recorded {
     pub samples: Vec<f32>,
@@ -43,10 +46,17 @@ impl Drop for Recording {
 }
 
 pub fn start() -> Result<(Recording, Receiver<String>), String> {
+    if OPENING.swap(true, Ordering::SeqCst) {
+        return Err("マイクを準備しています".into());
+    }
     let (ready_tx, ready_rx) = mpsc::channel();
     let (stop_tx, stop_rx) = mpsc::channel();
     let (fail_tx, fail_rx) = mpsc::channel();
-    let handle = thread::spawn(move || record_on_audio_thread(ready_tx, stop_rx, fail_tx));
+    let handle = thread::spawn(move || {
+        let result = record_on_audio_thread(ready_tx, stop_rx, fail_tx);
+        OPENING.store(false, Ordering::SeqCst);
+        result
+    });
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => Ok((
             Recording {
@@ -97,6 +107,7 @@ fn record_on_audio_thread(
     })();
     let (stream, samples, err_message, sample_rate) = match opened {
         Ok(opened) => {
+            OPENING.store(false, Ordering::SeqCst);
             let _ = ready_tx.send(Ok(()));
             opened
         }
