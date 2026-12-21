@@ -118,8 +118,20 @@ pub fn converse(
         let _ = BufReader::new(stderr).read_to_string(&mut text);
         text
     });
-    let stdout = child.stdout.take().ok_or("Cursor CLI の出力を開けません")?;
-    let mut speaker = Speaker::start(script, volume, cancel_flag)?;
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            stop_child(&mut child);
+            return Err("Cursor CLI の出力を開けません".into());
+        }
+    };
+    let mut speaker = match Speaker::start(script, volume, cancel_flag) {
+        Ok(speaker) => speaker,
+        Err(err) => {
+            stop_child(&mut child);
+            return Err(err);
+        }
+    };
     on_pid(false, speaker.id());
     let mut spoken = Vec::new();
     let mut buffer = String::new();
@@ -128,7 +140,13 @@ pub fn converse(
         if cancel.is_cancelled() {
             break;
         }
-        let line = line.map_err(|err| err.to_string())?;
+        let line = match line {
+            Ok(line) => line,
+            Err(err) => {
+                stop_child(&mut child);
+                return Err(err.to_string());
+            }
+        };
         if count >= 4 {
             continue;
         }
@@ -137,7 +155,10 @@ pub fn converse(
                 if count >= 4 {
                     break;
                 }
-                speaker.say(&sentence)?;
+                if let Err(err) = speaker.say(&sentence) {
+                    stop_child(&mut child);
+                    return Err(err);
+                }
                 spoken.push(sentence);
                 count += 1;
             }
@@ -145,7 +166,10 @@ pub fn converse(
             if let Some(result) = final_result(&line) {
                 let cleaned = speech::clean_speech(&result);
                 if !cleaned.is_empty() {
-                    speaker.say(&cleaned)?;
+                    if let Err(err) = speaker.say(&cleaned) {
+                        stop_child(&mut child);
+                        return Err(err);
+                    }
                     spoken.push(cleaned);
                     count += 1;
                 }
@@ -155,7 +179,10 @@ pub fn converse(
     if !cancel.is_cancelled() {
         if let Some(rest) = speech::flush_pending(&mut buffer) {
             if count < 4 {
-                speaker.say(&rest)?;
+                if let Err(err) = speaker.say(&rest) {
+                    stop_child(&mut child);
+                    return Err(err);
+                }
                 spoken.push(rest);
             }
         }
@@ -164,7 +191,13 @@ pub fn converse(
         let _ = std::fs::write(cancel_flag, b"1");
         kill_pid(child.id());
     }
-    let status = child.wait().map_err(|err| err.to_string())?;
+    let status = match child.wait() {
+        Ok(status) => status,
+        Err(err) => {
+            kill_pid(child.id());
+            return Err(err.to_string());
+        }
+    };
     let errors = stderr_text.join().unwrap_or_default();
     if cancel.is_cancelled() {
         let _ = speaker.finish();
@@ -182,6 +215,11 @@ pub fn converse(
         return Err("応答が空でした".into());
     }
     Ok(spoken.join(""))
+}
+
+fn stop_child(child: &mut std::process::Child) {
+    kill_pid(child.id());
+    let _ = child.wait();
 }
 
 pub fn kill_pid(pid: u32) {

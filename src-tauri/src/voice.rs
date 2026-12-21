@@ -9,6 +9,7 @@ use crate::stt::Stt;
 use serde::Serialize;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
@@ -92,11 +93,12 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     Next::Note(voice.caption.clone())
                 } else {
                     match audio::start() {
-                        Ok(recording) => {
+                        Ok((recording, failed)) => {
                             voice.cancel = Cancel::new();
                             voice.phase = Phase::Listening;
                             voice.caption.clear();
                             voice.listen = Some(recording);
+                            watch_recording(app, shared, voice.cancel.clone(), failed);
                             Next::Listen
                         }
                         Err(err) => {
@@ -240,7 +242,7 @@ fn cached_model(shared: &Shared, program: &std::path::Path) -> Result<String, St
 
 fn store_pid(shared: &Shared, cancel: &Cancel, is_agent: bool, pid: u32) {
     let mut voice = shared.voice.lock().expect("voice");
-    if !voice.cancel.same_as(cancel) {
+    if !voice.cancel.same_as(cancel) || cancel.is_cancelled() {
         agent::kill_pid(pid);
         return;
     }
@@ -259,6 +261,26 @@ fn clear_pids(shared: &Shared, cancel: &Cancel) {
     }
 }
 
+fn watch_recording(app: &AppHandle, shared: &Arc<Shared>, cancel: Cancel, failed: std::sync::mpsc::Receiver<String>) {
+    let app = app.clone();
+    let shared = Arc::clone(shared);
+    thread::spawn(move || {
+        let Ok(err) = failed.recv() else {
+            return;
+        };
+        let mut voice = shared.voice.lock().expect("voice");
+        if voice.phase != Phase::Listening || !voice.cancel.same_as(&cancel) {
+            return;
+        }
+        let recording = voice.listen.take();
+        voice.phase = Phase::Idle;
+        voice.caption = err.clone();
+        drop(voice);
+        drop(recording);
+        emit(&app, Phase::Idle, &err);
+    });
+}
+
 fn stop_processes(voice: &mut VoiceControl) {
     if let Some(pid) = voice.agent_pid.take() {
         agent::kill_pid(pid);
@@ -272,7 +294,7 @@ fn stop_processes(voice: &mut VoiceControl) {
 fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption: &str) -> bool {
     {
         let mut voice = shared.voice.lock().expect("voice");
-        if !voice.cancel.same_as(cancel) {
+        if !voice.cancel.same_as(cancel) || cancel.is_cancelled() {
             return false;
         }
         voice.phase = phase;

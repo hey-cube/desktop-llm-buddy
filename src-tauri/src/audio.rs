@@ -42,15 +42,19 @@ impl Drop for Recording {
     }
 }
 
-pub fn start() -> Result<Recording, String> {
+pub fn start() -> Result<(Recording, Receiver<String>), String> {
     let (ready_tx, ready_rx) = mpsc::channel();
     let (stop_tx, stop_rx) = mpsc::channel();
-    let handle = thread::spawn(move || record_on_audio_thread(ready_tx, stop_rx));
+    let (fail_tx, fail_rx) = mpsc::channel();
+    let handle = thread::spawn(move || record_on_audio_thread(ready_tx, stop_rx, fail_tx));
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
-        Ok(Ok(())) => Ok(Recording {
-            stop_tx: Some(stop_tx),
-            handle: Some(handle),
-        }),
+        Ok(Ok(())) => Ok((
+            Recording {
+                stop_tx: Some(stop_tx),
+                handle: Some(handle),
+            },
+            fail_rx,
+        )),
         Ok(Err(err)) => {
             let _ = handle.join();
             Err(err)
@@ -63,7 +67,11 @@ pub fn start() -> Result<Recording, String> {
     }
 }
 
-fn record_on_audio_thread(ready_tx: Sender<Result<(), String>>, stop_rx: Receiver<()>) -> Result<Recorded, String> {
+fn record_on_audio_thread(
+    ready_tx: Sender<Result<(), String>>,
+    stop_rx: Receiver<()>,
+    fail_tx: Sender<String>,
+) -> Result<Recorded, String> {
     let opened: Result<(Stream, Arc<Mutex<Vec<f32>>>, Arc<Mutex<Option<String>>>, u32), String> = (|| {
         let host = cpal::default_host();
         let device = host.default_input_device().ok_or_else(|| {
@@ -83,6 +91,7 @@ fn record_on_audio_thread(ready_tx: Sender<Result<(), String>>, stop_rx: Receive
             sample_format,
             Arc::clone(&samples),
             Arc::clone(&err_message),
+            fail_tx.clone(),
         )?;
         stream.play().map_err(|err| format!("マイクを開始できません: {err}"))?;
         Ok((stream, samples, err_message, sample_rate))
@@ -115,35 +124,39 @@ fn build_stream(
     sample_format: SampleFormat,
     samples: Arc<Mutex<Vec<f32>>>,
     err_message: Arc<Mutex<Option<String>>>,
+    fail_tx: Sender<String>,
 ) -> Result<Stream, String> {
     let channels = config.channels as usize;
     let stream = match sample_format {
         SampleFormat::F32 => {
             let samples = Arc::clone(&samples);
             let err_message = Arc::clone(&err_message);
+            let fail_tx = fail_tx.clone();
             device.build_input_stream(
                 config,
                 move |data: &[f32], _| push_channel(&samples, data, channels),
-                move |err| remember_error(&err_message, err),
+                move |err| remember_error(&err_message, &fail_tx, err),
                 None,
             )
         }
         SampleFormat::I16 => {
             let samples = Arc::clone(&samples);
             let err_message = Arc::clone(&err_message);
+            let fail_tx = fail_tx.clone();
             device.build_input_stream(
                 config,
                 move |data: &[i16], _| {
                     let converted: Vec<f32> = data.iter().map(|sample| *sample as f32 / 32768.0).collect();
                     push_channel(&samples, &converted, channels);
                 },
-                move |err| remember_error(&err_message, err),
+                move |err| remember_error(&err_message, &fail_tx, err),
                 None,
             )
         }
         SampleFormat::U16 => {
             let samples = Arc::clone(&samples);
             let err_message = Arc::clone(&err_message);
+            let fail_tx = fail_tx.clone();
             device.build_input_stream(
                 config,
                 move |data: &[u16], _| {
@@ -153,7 +166,7 @@ fn build_stream(
                         .collect();
                     push_channel(&samples, &converted, channels);
                 },
-                move |err| remember_error(&err_message, err),
+                move |err| remember_error(&err_message, &fail_tx, err),
                 None,
             )
         }
@@ -162,10 +175,12 @@ fn build_stream(
     stream.map_err(|err| format!("マイクを開けません: {err}"))
 }
 
-fn remember_error(slot: &Mutex<Option<String>>, err: cpal::StreamError) {
+fn remember_error(slot: &Mutex<Option<String>>, fail_tx: &Sender<String>, err: cpal::StreamError) {
+    let message = format!("マイクの録音に失敗しました: {err}");
     if let Ok(mut slot) = slot.lock() {
         *slot = Some(err.to_string());
     }
+    let _ = fail_tx.send(message);
 }
 
 fn push_channel(samples: &Mutex<Vec<f32>>, data: &[f32], channels: usize) {

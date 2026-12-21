@@ -6,6 +6,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 pub struct Speaker {
     child: Child,
     stdin: Option<ChildStdin>,
+    finished: bool,
 }
 
 impl Speaker {
@@ -34,6 +35,7 @@ impl Speaker {
         Ok(Self {
             child,
             stdin: Some(stdin),
+            finished: false,
         })
     }
 
@@ -54,10 +56,20 @@ impl Speaker {
             let _ = stdin.flush();
         }
         let status = self.child.wait().map_err(|err| err.to_string())?;
+        self.finished = true;
         if status.success() {
             Ok(())
         } else {
             Err("音声合成に失敗しました".into())
+        }
+    }
+}
+
+impl Drop for Speaker {
+    fn drop(&mut self) {
+        if !self.finished {
+            crate::agent::kill_pid(self.child.id());
+            let _ = self.child.wait();
         }
     }
 }

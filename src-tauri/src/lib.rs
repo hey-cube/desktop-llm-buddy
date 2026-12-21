@@ -122,7 +122,10 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
         .center()
         .background_color(Color(246, 243, 238, 255))
         .build()
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| {
+            restore_character_layer(&app);
+            err.to_string()
+        })?;
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
