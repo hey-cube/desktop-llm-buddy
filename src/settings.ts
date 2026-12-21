@@ -56,13 +56,19 @@ function fill(settings: Settings): void {
   characterDir.textContent = settings.character_dir ?? "同梱の立ち絵";
 }
 
-async function save(partial: Partial<Settings>): Promise<void> {
-  const current = await invoke<Settings>("get_settings");
-  const next = await invoke<Settings>("save_settings", { settings: { ...current, ...partial } });
-  fill(next);
-  if (message) {
-    message.textContent = "";
-  }
+let saveChain = Promise.resolve();
+
+function save(partial: Partial<Settings>): Promise<void> {
+  const run = saveChain.then(async () => {
+    const current = await invoke<Settings>("get_settings");
+    const next = await invoke<Settings>("save_settings", { settings: { ...current, ...partial } });
+    fill(next);
+    if (message) {
+      message.textContent = "";
+    }
+  });
+  saveChain = run.catch(() => undefined);
+  return run;
 }
 
 function bindPercent(

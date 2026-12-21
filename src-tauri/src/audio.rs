@@ -106,7 +106,10 @@ fn record_on_audio_thread(
             return Err(err);
         }
     };
-    let _ = stop_rx.recv();
+    if stop_rx.recv_timeout(Duration::from_secs(300)).is_err() {
+        let _ = fail_tx.send("録音が長すぎます".into());
+        let _ = stop_rx.recv();
+    }
     drop(stream);
     if let Some(err) = err_message.lock().map(|guard| guard.clone()).ok().flatten() {
         return Err(format!("マイクの録音に失敗しました: {err}"));

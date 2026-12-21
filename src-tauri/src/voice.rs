@@ -39,6 +39,7 @@ pub struct VoiceControl {
     pub listen: Option<Recording>,
     pub agent_pid: Option<u32>,
     pub tts_pid: Option<u32>,
+    pub start_id: u64,
 }
 
 impl Default for VoiceControl {
@@ -50,6 +51,7 @@ impl Default for VoiceControl {
             listen: None,
             agent_pid: None,
             tts_pid: None,
+            start_id: 0,
         }
     }
 }
@@ -70,28 +72,31 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Finish(Recording, Cancel),
         Note(String),
     }
-    let start_listen = {
+    let start_id = {
         let mut voice = shared.voice.lock().expect("voice");
         match voice.phase {
-            Phase::Listening => false,
+            Phase::Listening => None,
             Phase::Idle | Phase::Thinking | Phase::Speaking => {
                 voice.cancel.cancel();
                 stop_processes(&mut voice);
                 if agent::locate().is_none() {
                     voice.phase = Phase::Idle;
                     voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
-                    false
+                    None
                 } else {
-                    true
+                    voice.start_id = voice.start_id.wrapping_add(1);
+                    voice.phase = Phase::Thinking;
+                    voice.caption = "マイクを準備しています".to_string();
+                    Some(voice.start_id)
                 }
             }
         }
     };
-    let next = if start_listen {
+    let next = if let Some(start_id) = start_id {
         match audio::start() {
             Ok((recording, failed)) => {
                 let mut voice = shared.voice.lock().expect("voice");
-                if voice.phase == Phase::Listening {
+                if voice.start_id != start_id {
                     drop(voice);
                     drop(recording);
                     Next::Listen
@@ -106,9 +111,13 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
             }
             Err(err) => {
                 let mut voice = shared.voice.lock().expect("voice");
-                voice.phase = Phase::Idle;
-                voice.caption = err.clone();
-                Next::Note(err)
+                if voice.start_id == start_id {
+                    voice.phase = Phase::Idle;
+                    voice.caption = err.clone();
+                    Next::Note(err)
+                } else {
+                    Next::Listen
+                }
             }
         }
     } else {
@@ -132,7 +141,10 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
     };
     match next {
         Next::Listen => emit(app, Phase::Listening, ""),
-        Next::Note(message) => emit(app, Phase::Idle, &message),
+        Next::Note(message) => {
+            let phase = shared.voice.lock().expect("voice").phase;
+            emit(app, phase, &message);
+        }
         Next::Finish(recording, cancel) => {
             emit(app, Phase::Thinking, "音声認識の準備をしています");
             finish_turn(app, shared, recording, cancel);
@@ -167,8 +179,17 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
     }
     let transcript = {
         let mut stt = shared.stt.lock().expect("stt");
-        let result = stt.transcribe(&shared.paths, &wav);
-        result
+        match stt.ensure(&shared.paths) {
+            Err(err) => Err(err),
+            Ok(()) => {
+                if let Some(pid) = stt.pid() {
+                    shared.voice.lock().expect("voice").agent_pid = Some(pid);
+                }
+                let result = stt.transcribe(&shared.paths, &wav);
+                shared.voice.lock().expect("voice").agent_pid = None;
+                result
+            }
+        }
     };
     let _ = fs::remove_file(&wav);
     if cancel.is_cancelled() {
@@ -186,6 +207,9 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         return;
     }
     if !show(app, shared, &cancel, Phase::Thinking, &transcript) {
+        return;
+    }
+    if cancel.is_cancelled() {
         return;
     }
     if let Some(fact) = crate::speech::explicit_fact(&transcript) {
@@ -345,7 +369,7 @@ pub fn current_view(shared: &Shared) -> BuddyView {
     BuddyView {
         phase: voice.phase,
         caption: voice.caption.clone(),
-        seq: VIEW_SEQ.load(Ordering::Relaxed),
+        seq: VIEW_SEQ.load(Ordering::Relaxed).saturating_sub(1),
     }
 }
 

@@ -22,6 +22,15 @@ impl Default for Stt {
     }
 }
 
+impl Drop for Stt {
+    fn drop(&mut self) {
+        if let Some(pipe) = self.pipe.as_mut() {
+            crate::agent::kill_pid(pipe.child.id());
+            let _ = pipe.child.wait();
+        }
+    }
+}
+
 impl Stt {
     pub fn ensure(&mut self, paths: &Paths) -> Result<(), String> {
         if let Some(pipe) = self.pipe.as_mut() {
@@ -63,6 +72,10 @@ impl Stt {
             return Err(message.to_string());
         }
         Ok(())
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.pipe.as_ref().map(|pipe| pipe.child.id())
     }
 
     pub fn transcribe(&mut self, paths: &Paths, wav: &std::path::Path) -> Result<String, String> {
