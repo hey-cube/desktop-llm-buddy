@@ -26,7 +26,7 @@ let images: CharacterImages | null = null;
 let seenSeq = 0;
 
 function applyState(state: BuddyState): void {
-  if (state.seq < seenSeq) {
+  if (state.seq <= seenSeq) {
     return;
   }
   seenSeq = state.seq;

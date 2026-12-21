@@ -62,8 +62,10 @@ pub fn run() {
                     let mut voice = shared.voice.lock().expect("voice");
                     if voice.phase == voice::Phase::Idle && voice.caption.is_empty() {
                         voice.caption = err.clone();
+                        voice.seq = voice.seq.wrapping_add(1);
+                        let seq = voice.seq;
                         drop(voice);
-                        voice::emit(&handle, voice::Phase::Idle, &err);
+                        voice::emit(&handle, voice::Phase::Idle, &err, seq);
                     }
                 }
             });

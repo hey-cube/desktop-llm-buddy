@@ -14,8 +14,6 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
 static UTTERANCE: AtomicU64 = AtomicU64::new(1);
-static VIEW_SEQ: AtomicU64 = AtomicU64::new(1);
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
@@ -40,6 +38,7 @@ pub struct VoiceControl {
     pub agent_pid: Option<u32>,
     pub tts_pid: Option<u32>,
     pub start_id: u64,
+    pub seq: u64,
 }
 
 impl Default for VoiceControl {
@@ -52,6 +51,7 @@ impl Default for VoiceControl {
             agent_pid: None,
             tts_pid: None,
             start_id: 0,
+            seq: 0,
         }
     }
 }
@@ -83,11 +83,13 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 if agent::locate().is_none() {
                     voice.phase = Phase::Idle;
                     voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
+                    touch(&mut voice);
                     None
                 } else {
                     voice.start_id = voice.start_id.wrapping_add(1);
                     voice.phase = Phase::Thinking;
                     voice.caption = "マイクを準備しています".to_string();
+                    touch(&mut voice);
                     Some(voice.start_id)
                 }
             }
@@ -105,6 +107,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     voice.cancel = Cancel::new();
                     voice.phase = Phase::Listening;
                     voice.caption.clear();
+                    touch(&mut voice);
                     voice.listen = Some(recording);
                     watch_recording(app, shared, voice.cancel.clone(), failed);
                     Next::Listen
@@ -115,6 +118,7 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 if voice.start_id == start_id {
                     voice.phase = Phase::Idle;
                     voice.caption = err;
+                    touch(&mut voice);
                     Next::Note
                 } else {
                     Next::Skip
@@ -128,12 +132,14 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 Some(recording) => {
                     voice.phase = Phase::Thinking;
                     voice.caption = "音声認識の準備をしています".to_string();
+                    touch(&mut voice);
                     let cancel = voice.cancel.clone();
                     Next::Finish(recording, cancel)
                 }
                 None => {
                     voice.phase = Phase::Idle;
                     voice.caption = "録音がありません".to_string();
+                    touch(&mut voice);
                     Next::Note
                 }
             },
@@ -318,9 +324,11 @@ fn watch_recording(app: &AppHandle, shared: &Arc<Shared>, cancel: Cancel, failed
         let recording = voice.listen.take();
         voice.phase = Phase::Idle;
         voice.caption = err.clone();
+        touch(&mut voice);
+        let seq = voice.seq;
         drop(voice);
         drop(recording);
-        emit(&app, Phase::Idle, &err);
+        emit(&app, Phase::Idle, &err, seq);
     });
 }
 
@@ -342,23 +350,30 @@ fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption
         }
         voice.phase = phase;
         voice.caption = caption.to_string();
+        touch(&mut voice);
+        let seq = voice.seq;
+        drop(voice);
+        emit(app, phase, caption, seq);
     }
-    emit(app, phase, caption);
     true
+}
+
+fn touch(voice: &mut VoiceControl) {
+    voice.seq = voice.seq.wrapping_add(1);
 }
 
 fn emit_current(app: &AppHandle, shared: &Shared) {
     let voice = shared.voice.lock().expect("voice");
-    emit(app, voice.phase, &voice.caption);
+    emit(app, voice.phase, &voice.caption, voice.seq);
 }
 
-pub fn emit(app: &AppHandle, phase: Phase, caption: &str) {
+pub fn emit(app: &AppHandle, phase: Phase, caption: &str, seq: u64) {
     let _ = app.emit(
         "buddy-state",
         BuddyView {
             phase,
             caption: caption.to_string(),
-            seq: VIEW_SEQ.fetch_add(1, Ordering::Relaxed),
+            seq,
         },
     );
 }
@@ -372,7 +387,7 @@ pub fn current_view(shared: &Shared) -> BuddyView {
     BuddyView {
         phase: voice.phase,
         caption: voice.caption.clone(),
-        seq: VIEW_SEQ.load(Ordering::Relaxed).saturating_sub(1),
+        seq: voice.seq,
     }
 }
 

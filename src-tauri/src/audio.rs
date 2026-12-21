@@ -4,12 +4,13 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 static OPENING: AtomicBool = AtomicBool::new(false);
+static OPEN_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub struct Recorded {
     pub samples: Vec<f32>,
@@ -49,12 +50,15 @@ pub fn start() -> Result<(Recording, Receiver<String>), String> {
     if OPENING.swap(true, Ordering::SeqCst) {
         return Err("マイクを準備しています".into());
     }
+    let gen = OPEN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let (ready_tx, ready_rx) = mpsc::channel();
     let (stop_tx, stop_rx) = mpsc::channel();
     let (fail_tx, fail_rx) = mpsc::channel();
     let handle = thread::spawn(move || {
-        let result = record_on_audio_thread(ready_tx, stop_rx, fail_tx);
-        OPENING.store(false, Ordering::SeqCst);
+        let result = record_on_audio_thread(ready_tx, stop_rx, fail_tx, gen);
+        if OPEN_GEN.load(Ordering::SeqCst) == gen {
+            OPENING.store(false, Ordering::SeqCst);
+        }
         result
     });
     match ready_rx.recv_timeout(Duration::from_secs(5)) {
@@ -80,6 +84,7 @@ fn record_on_audio_thread(
     ready_tx: Sender<Result<(), String>>,
     stop_rx: Receiver<()>,
     fail_tx: Sender<String>,
+    gen: u64,
 ) -> Result<Recorded, String> {
     let opened: Result<(Stream, Arc<Mutex<Vec<f32>>>, Arc<Mutex<Option<String>>>, u32), String> = (|| {
         let host = cpal::default_host();
@@ -107,7 +112,9 @@ fn record_on_audio_thread(
     })();
     let (stream, samples, err_message, sample_rate) = match opened {
         Ok(opened) => {
-            OPENING.store(false, Ordering::SeqCst);
+            if OPEN_GEN.load(Ordering::SeqCst) == gen {
+                OPENING.store(false, Ordering::SeqCst);
+            }
             let _ = ready_tx.send(Ok(()));
             opened
         }
