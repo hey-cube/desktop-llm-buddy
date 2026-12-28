@@ -56,7 +56,7 @@ pub fn run() {
             }
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let result = shared.stt.lock().expect("stt").ensure(&shared.paths);
+                let result = shared.stt.lock().expect("stt").ensure(&shared.paths, None);
                 if let Err(err) = result {
                     eprintln!("{err}");
                     let mut voice = shared.voice.lock().expect("voice");
@@ -71,8 +71,13 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("desktop-llm-buddy を起動できません");
+        .build(tauri::generate_context!())
+        .expect("desktop-llm-buddy を起動できません")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                voice::shutdown(app.state::<Arc<Shared>>().inner());
+            }
+        });
 }
 
 fn apply_window(app: &AppHandle, settings: &Settings) {

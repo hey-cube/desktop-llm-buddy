@@ -37,9 +37,8 @@ pub struct VoiceControl {
     pub listen: Option<Recording>,
     pub agent_pid: Option<u32>,
     pub tts_pid: Option<u32>,
-    pub start_id: u64,
     pub starting: bool,
-    pub pending_listen: bool,
+    pub transcribing: bool,
     pub seq: u64,
 }
 
@@ -52,11 +51,22 @@ impl Default for VoiceControl {
             listen: None,
             agent_pid: None,
             tts_pid: None,
-            start_id: 0,
             starting: false,
-            pending_listen: false,
+            transcribing: false,
             seq: 0,
         }
+    }
+}
+
+impl VoiceControl {
+    fn set(&mut self, phase: Phase, caption: &str) {
+        self.phase = phase;
+        self.caption = caption.to_string();
+        self.seq = self.seq.wrapping_add(1);
+    }
+
+    fn is_current(&self, cancel: &Cancel) -> bool {
+        self.cancel.same_as(cancel) && !cancel.is_cancelled()
     }
 }
 
@@ -70,146 +80,79 @@ pub struct Shared {
     pub model: Mutex<Option<String>>,
 }
 
+enum Next {
+    Start,
+    Finish(Recording, Cancel),
+    Note,
+}
+
 pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
-    enum Next {
-        Listen,
-        Finish(Recording, Cancel),
-        Note,
-        Skip,
-    }
-    let (mut start_id, stopped, notify) = {
+    let (next, stopped) = {
         let mut voice = shared.voice.lock().expect("voice");
-        if voice.starting {
-            if voice.phase == Phase::Idle {
-                voice.pending_listen = true;
-                (None, None, false)
-            } else {
-                voice.cancel.cancel();
-                let stopped = stop_processes(&mut voice);
-                voice.start_id = voice.start_id.wrapping_add(1);
-                voice.pending_listen = false;
-                voice.phase = Phase::Idle;
-                voice.caption.clear();
-                touch(&mut voice);
-                (None, stopped, true)
-            }
-        } else {
-            match voice.phase {
-                Phase::Listening => (None, None, false),
-                Phase::Idle | Phase::Thinking | Phase::Speaking => {
-                    voice.cancel.cancel();
-                    let stopped = stop_processes(&mut voice);
-                    (begin_listen(&mut voice), stopped, true)
-                }
-            }
-        }
+        decide(&mut voice, || agent::locate().is_some())
     };
     drop(stopped);
-    if notify {
-        emit_current(app, shared);
-    }
-    let next = loop {
-        let Some(current_start) = start_id else {
-            let mut voice = shared.voice.lock().expect("voice");
-            break match voice.phase {
-                Phase::Listening => match voice.listen.take() {
-                    Some(recording) => {
-                        voice.phase = Phase::Thinking;
-                        voice.caption = "音声認識の準備をしています".to_string();
-                        touch(&mut voice);
-                        let cancel = voice.cancel.clone();
-                        Next::Finish(recording, cancel)
-                    }
-                    None => {
-                        voice.phase = Phase::Idle;
-                        voice.caption = "録音がありません".to_string();
-                        touch(&mut voice);
-                        Next::Note
-                    }
-                },
-                Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note,
-            };
-        };
-        match audio::start() {
-            Ok((recording, failed)) => {
-                let mut voice = shared.voice.lock().expect("voice");
-                voice.starting = false;
-                if voice.start_id != current_start {
-                    let retry = voice.pending_listen;
-                    voice.pending_listen = false;
-                    drop(voice);
-                    drop(recording);
-                    if retry {
-                        let mut voice = shared.voice.lock().expect("voice");
-                        start_id = begin_listen(&mut voice);
-                        drop(voice);
-                        if start_id.is_none() {
-                            break Next::Note;
-                        }
-                        emit_current(app, shared);
-                        continue;
-                    }
-                    break Next::Skip;
-                } else {
-                    voice.cancel = Cancel::new();
-                    voice.phase = Phase::Listening;
-                    voice.caption.clear();
-                    touch(&mut voice);
-                    voice.listen = Some(recording);
-                    watch_recording(app, shared, voice.cancel.clone(), failed);
-                    break Next::Listen;
-                }
-            }
-            Err(err) => {
-                let mut voice = shared.voice.lock().expect("voice");
-                voice.starting = false;
-                if voice.start_id == current_start {
-                    voice.phase = Phase::Idle;
-                    voice.caption = err;
-                    touch(&mut voice);
-                    break Next::Note;
-                }
-                let retry = voice.pending_listen;
-                voice.pending_listen = false;
-                drop(voice);
-                if retry {
-                    let mut voice = shared.voice.lock().expect("voice");
-                    start_id = begin_listen(&mut voice);
-                    drop(voice);
-                    if start_id.is_none() {
-                        break Next::Note;
-                    }
-                    emit_current(app, shared);
-                    continue;
-                }
-                break Next::Skip;
-            }
-        }
-    };
+    emit_current(app, shared);
     match next {
-        Next::Finish(recording, cancel) => {
-            emit_current(app, shared);
-            finish_turn(app, shared, recording, cancel);
-        }
-        Next::Skip => {}
-        Next::Listen | Next::Note => emit_current(app, shared),
+        Next::Start => open_microphone(app, shared),
+        Next::Finish(recording, cancel) => finish_turn(app, shared, recording, cancel),
+        Next::Note => {}
     }
 }
 
-fn begin_listen(voice: &mut VoiceControl) -> Option<u64> {
-    if agent::locate().is_none() {
-        voice.phase = Phase::Idle;
-        voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
-        touch(voice);
-        return None;
+const PREPARING: &str = "マイクを準備しています";
+const MISSING_CLI: &str = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください";
+
+fn decide(voice: &mut VoiceControl, has_agent: impl FnOnce() -> bool) -> (Next, Option<Recording>) {
+    if voice.starting {
+        if voice.phase == Phase::Idle {
+            voice.set(Phase::Thinking, PREPARING);
+        } else {
+            voice.set(Phase::Idle, "");
+        }
+        return (Next::Note, None);
     }
-    voice.start_id = voice.start_id.wrapping_add(1);
+    if voice.phase == Phase::Listening {
+        return match voice.listen.take() {
+            Some(recording) => {
+                voice.set(Phase::Thinking, "音声認識の準備をしています");
+                (Next::Finish(recording, voice.cancel.clone()), None)
+            }
+            None => {
+                voice.set(Phase::Idle, "録音がありません");
+                (Next::Note, None)
+            }
+        };
+    }
+    let stopped = stop_processes(voice);
+    if !has_agent() {
+        voice.set(Phase::Idle, MISSING_CLI);
+        return (Next::Note, stopped);
+    }
     voice.starting = true;
-    voice.pending_listen = false;
-    voice.phase = Phase::Thinking;
-    voice.caption = "マイクを準備しています".to_string();
-    touch(voice);
-    Some(voice.start_id)
+    voice.set(Phase::Thinking, PREPARING);
+    (Next::Start, stopped)
+}
+
+fn open_microphone(app: &AppHandle, shared: &Arc<Shared>) {
+    let opened = audio::start();
+    let mut voice = shared.voice.lock().expect("voice");
+    voice.starting = false;
+    if voice.phase != Phase::Thinking {
+        drop(voice);
+        return;
+    }
+    match opened {
+        Ok((recording, failed)) => {
+            voice.cancel = Cancel::new();
+            voice.set(Phase::Listening, "");
+            voice.listen = Some(recording);
+            watch_recording(app, shared, voice.cancel.clone(), failed);
+        }
+        Err(err) => voice.set(Phase::Idle, &err),
+    }
+    drop(voice);
+    emit_current(app, shared);
 }
 
 fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: Cancel) {
@@ -237,20 +180,7 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         show(app, shared, &cancel, Phase::Idle, &err);
         return;
     }
-    let transcript = {
-        let mut stt = shared.stt.lock().expect("stt");
-        match stt.ensure(&shared.paths) {
-            Err(err) => Err(err),
-            Ok(()) => {
-                if let Some(pid) = stt.pid() {
-                    shared.voice.lock().expect("voice").agent_pid = Some(pid);
-                }
-                let result = stt.transcribe(&shared.paths, &wav);
-                shared.voice.lock().expect("voice").agent_pid = None;
-                result
-            }
-        }
-    };
+    let transcript = transcribe(shared, &cancel, &wav);
     let _ = fs::remove_file(&wav);
     if cancel.is_cancelled() {
         return;
@@ -290,27 +220,16 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         &transcript,
     );
     let Some(program) = agent::locate() else {
-        show(
-            app,
-            shared,
-            &cancel,
-            Phase::Idle,
-            "Cursor CLI (agent) が見つかりません。インストールしてログインしてください",
-        );
+        show(app, shared, &cancel, Phase::Idle, MISSING_CLI);
         return;
     };
     let model = match cached_model(shared, &program, &cancel) {
         Ok(model) => model,
         Err(err) => {
-            if !cancel.is_cancelled() {
-                show(app, shared, &cancel, Phase::Idle, &err);
-            }
+            show(app, shared, &cancel, Phase::Idle, &err);
             return;
         }
     };
-    if cancel.is_cancelled() {
-        return;
-    }
     if !show(app, shared, &cancel, Phase::Speaking, &transcript) {
         return;
     }
@@ -340,6 +259,24 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
     }
 }
 
+fn transcribe(shared: &Shared, cancel: &Cancel, wav: &std::path::Path) -> Result<String, String> {
+    if !set_transcribing(shared, cancel, true) {
+        return Err("止めました".into());
+    }
+    let result = shared.stt.lock().expect("stt").transcribe(&shared.paths, wav, cancel);
+    set_transcribing(shared, cancel, false);
+    result
+}
+
+fn set_transcribing(shared: &Shared, cancel: &Cancel, active: bool) -> bool {
+    let mut voice = shared.voice.lock().expect("voice");
+    if !voice.is_current(cancel) {
+        return false;
+    }
+    voice.transcribing = active;
+    true
+}
+
 fn cached_model(shared: &Shared, program: &std::path::Path, cancel: &Cancel) -> Result<String, String> {
     let mut slot = shared.model.lock().expect("model");
     if let Some(model) = slot.clone() {
@@ -347,14 +284,22 @@ fn cached_model(shared: &Shared, program: &std::path::Path, cancel: &Cancel) -> 
     }
     let model = agent::resolve_model(program, cancel, &mut |pid| {
         store_pid(shared, cancel, true, pid);
-    })?;
+    });
+    clear_pids(shared, cancel);
+    let model = model?;
     *slot = Some(model.clone());
     Ok(model)
 }
 
+pub fn shutdown(shared: &Shared) {
+    let stopped = stop_processes(&mut shared.voice.lock().expect("voice"));
+    crate::stt::kill_running();
+    drop(stopped);
+}
+
 fn store_pid(shared: &Shared, cancel: &Cancel, is_agent: bool, pid: u32) {
     let mut voice = shared.voice.lock().expect("voice");
-    if !voice.cancel.same_as(cancel) || cancel.is_cancelled() {
+    if !voice.is_current(cancel) {
         agent::kill_pid(pid);
         return;
     }
@@ -385,9 +330,7 @@ fn watch_recording(app: &AppHandle, shared: &Arc<Shared>, cancel: Cancel, failed
             return;
         }
         let recording = voice.listen.take();
-        voice.phase = Phase::Idle;
-        voice.caption = err.clone();
-        touch(&mut voice);
+        voice.set(Phase::Idle, &err);
         let seq = voice.seq;
         drop(voice);
         drop(recording);
@@ -396,34 +339,29 @@ fn watch_recording(app: &AppHandle, shared: &Arc<Shared>, cancel: Cancel, failed
 }
 
 fn stop_processes(voice: &mut VoiceControl) -> Option<Recording> {
+    voice.cancel.cancel();
     if let Some(pid) = voice.agent_pid.take() {
         agent::kill_pid(pid);
     }
     if let Some(pid) = voice.tts_pid.take() {
         agent::kill_pid(pid);
     }
-    crate::stt::kill_running();
+    if std::mem::take(&mut voice.transcribing) {
+        crate::stt::kill_running();
+    }
     voice.listen.take()
 }
 
 fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption: &str) -> bool {
-    {
-        let mut voice = shared.voice.lock().expect("voice");
-        if !voice.cancel.same_as(cancel) || cancel.is_cancelled() {
-            return false;
-        }
-        voice.phase = phase;
-        voice.caption = caption.to_string();
-        touch(&mut voice);
-        let seq = voice.seq;
-        drop(voice);
-        emit(app, phase, caption, seq);
+    let mut voice = shared.voice.lock().expect("voice");
+    if !voice.is_current(cancel) {
+        return false;
     }
+    voice.set(phase, caption);
+    let seq = voice.seq;
+    drop(voice);
+    emit(app, phase, caption, seq);
     true
-}
-
-fn touch(voice: &mut VoiceControl) {
-    voice.seq = voice.seq.wrapping_add(1);
 }
 
 fn emit_current(app: &AppHandle, shared: &Shared) {
@@ -458,4 +396,38 @@ pub fn current_view(shared: &Shared) -> BuddyView {
 pub fn current_images(shared: &Shared) -> character::CharacterImages {
     let dir = shared.settings.lock().expect("settings").character_dir.clone();
     character::images(dir.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toggles_between_cancelling_and_retrying_while_the_microphone_opens() {
+        let mut voice = VoiceControl::default();
+        assert!(matches!(decide(&mut voice, || true).0, Next::Start));
+        assert_eq!(voice.phase, Phase::Thinking);
+        assert!(matches!(decide(&mut voice, || true).0, Next::Note));
+        assert_eq!(voice.phase, Phase::Idle);
+        assert!(matches!(decide(&mut voice, || true).0, Next::Note));
+        assert_eq!(voice.phase, Phase::Thinking);
+        assert!(voice.starting);
+    }
+
+    #[test]
+    fn stays_idle_without_the_cli() {
+        let mut voice = VoiceControl::default();
+        assert!(matches!(decide(&mut voice, || false).0, Next::Note));
+        assert_eq!(voice.phase, Phase::Idle);
+        assert!(!voice.starting);
+    }
+
+    #[test]
+    fn cancels_the_previous_turn_before_listening_again() {
+        let mut voice = VoiceControl { phase: Phase::Speaking, transcribing: true, ..VoiceControl::default() };
+        let previous = voice.cancel.clone();
+        assert!(matches!(decide(&mut voice, || true).0, Next::Start));
+        assert!(previous.is_cancelled());
+        assert!(!voice.transcribing);
+    }
 }

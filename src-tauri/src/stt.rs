@@ -1,3 +1,4 @@
+use crate::agent::Cancel;
 use crate::paths::{self, Paths};
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
@@ -46,7 +47,7 @@ impl Drop for Stt {
 }
 
 impl Stt {
-    pub fn ensure(&mut self, paths: &Paths) -> Result<(), String> {
+    pub fn ensure(&mut self, paths: &Paths, cancel: Option<&Cancel>) -> Result<(), String> {
         if let Some(pipe) = self.pipe.as_mut() {
             if pipe.child.try_wait().ok().flatten().is_none() {
                 return Ok(());
@@ -80,6 +81,9 @@ impl Stt {
             stderr: BufReader::new(stderr),
         });
         RUNNING.store(pid as u64, Ordering::SeqCst);
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            kill_running();
+        }
         let ready = self.read_message()?;
         if ready.get("type").and_then(|value| value.as_str()) != Some("ready") {
             forget_pid(pid);
@@ -93,12 +97,13 @@ impl Stt {
         Ok(())
     }
 
-    pub fn pid(&self) -> Option<u32> {
-        self.pipe.as_ref().map(|pipe| pipe.child.id())
-    }
-
-    pub fn transcribe(&mut self, paths: &Paths, wav: &std::path::Path) -> Result<String, String> {
-        self.ensure(paths)?;
+    pub fn transcribe(&mut self, paths: &Paths, wav: &std::path::Path, cancel: &Cancel) -> Result<String, String> {
+        if !cancel.is_cancelled() {
+            self.ensure(paths, Some(cancel))?;
+        }
+        if cancel.is_cancelled() {
+            return Err("止めました".into());
+        }
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let line = json!({ "id": id, "wav": wav.to_string_lossy() }).to_string();
         {
