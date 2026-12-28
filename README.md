@@ -6,7 +6,7 @@ Windows 11 上で気軽におしゃべりを楽しめるデスクトップマス
 
 [Tauri の事前準備](https://v2.tauri.app/ja/start/prerequisites/)に従って、Windows 向けの依存関係を入れてください。`rust-toolchain.toml` は rustup の形式なので、Rust は rustup で入れてください。
 
-[Cursor CLI](https://docs.grok.com/build/overview#install) を入れ、ログインしてください。アプリは `agent.exe` を PATH、`%USERPROFILE%\.local\bin`、`%LOCALAPPDATA%\cursor-agent` から探します。
+[Cursor CLI](https://docs.grok.com/build/overview#install) を入れ、ログインしてください。アプリは `agent.exe` を PATH、`%USERPROFILE%\.grok\bin`、`%USERPROFILE%\.local\bin`、`%LOCALAPPDATA%\cursor-agent` から探します。
 
 ## 動かし方
 

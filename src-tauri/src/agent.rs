@@ -46,6 +46,8 @@ pub fn locate() -> Option<PathBuf> {
     }
     let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
     for candidate in [
+        home.join(".grok").join("bin").join("agent.exe"),
+        home.join(".grok").join("bin").join("grok.exe"),
         home.join(".local").join("bin").join("agent.exe"),
         home.join("AppData")
             .join("Local")
@@ -150,6 +152,18 @@ pub fn converse(
         .arg("stream-json")
         .arg("--stream-partial-output")
         .arg("--trust")
+        .args([
+            "--disable-web-search",
+            "--no-subagents",
+            "--no-memory",
+            "--no-plan",
+            "--max-turns",
+            "1",
+        ]);
+    for tool in ["Bash", "Edit", "Read", "Grep", "MCPTool", "WebFetch", "WebSearch"] {
+        command.args(["--deny", tool]);
+    }
+    command
         .arg(prompt)
         .current_dir(sandbox)
         .stdin(Stdio::null())
@@ -198,10 +212,17 @@ pub fn converse(
                 return Err(err.to_string());
             }
         };
+        let Ok(event) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if event_type(&event) == Some("tool_call") {
+            stop_child(&mut child);
+            return Err("応答の途中でツールが使われたため止めました".into());
+        }
         if count >= 4 {
             continue;
         }
-        if let Some(delta) = delta_from_line(&line) {
+        if let Some(delta) = delta_from_event(&event) {
             for sentence in speech::push_delta(&mut buffer, &delta) {
                 if count >= 4 {
                     break;
@@ -214,7 +235,7 @@ pub fn converse(
                 count += 1;
             }
         } else if spoken.is_empty() {
-            if let Some(result) = final_result(&line) {
+            if let Some(result) = final_result(&event) {
                 let cleaned = speech::clean_speech(&result);
                 if !cleaned.is_empty() {
                     if let Err(err) = speaker.say(&cleaned) {
@@ -283,20 +304,22 @@ pub fn kill_pid(pid: u32) {
     let _ = command.status();
 }
 
-pub fn delta_from_line(line: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(line).ok()?;
-    if value.get("type")?.as_str()? != "assistant" {
+fn event_type(value: &Value) -> Option<&str> {
+    value.get("type")?.as_str()
+}
+
+fn delta_from_event(value: &Value) -> Option<String> {
+    if event_type(value)? != "assistant" {
         return None;
     }
     if value.get("timestamp_ms").is_none() || value.get("model_call_id").is_some() {
         return None;
     }
-    text_of(&value)
+    text_of(value)
 }
 
-fn final_result(line: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(line).ok()?;
-    if value.get("type")?.as_str()? != "result" {
+fn final_result(value: &Value) -> Option<String> {
+    if event_type(value)? != "result" {
         return None;
     }
     value.get("result")?.as_str().map(str::to_string)
@@ -323,6 +346,10 @@ fn clip(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn delta_from_line(line: &str) -> Option<String> {
+        delta_from_event(&serde_json::from_str(line).unwrap())
+    }
+
     #[test]
     fn keeps_only_fresh_stream_deltas() {
         let fresh = r#"{"type":"assistant","timestamp_ms":1,"message":{"content":[{"type":"text","text":"こんにちは。"}]}}"#;
@@ -331,5 +358,12 @@ mod tests {
         assert_eq!(delta_from_line(duplicate), None);
         let flush = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"こんにちは。"}]}}"#;
         assert_eq!(delta_from_line(flush), None);
+    }
+
+    #[test]
+    fn reads_the_event_type() {
+        let event = serde_json::json!({ "type": "result", "result": "tool_call" });
+        assert_eq!(event_type(&event), Some("result"));
+        assert_eq!(final_result(&event).as_deref(), Some("tool_call"));
     }
 }
