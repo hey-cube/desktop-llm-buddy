@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "editor": { "vimMode": false },
+  "permissions": {
+    "allow": [],
+    "deny": ["Shell(*)", "Read(**)", "Read(*)", "Write(**)", "Write(*)", "WebFetch(*)", "Mcp(*)"]
+  }
+}

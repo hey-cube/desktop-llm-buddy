@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>設定</title>
+    <link rel="stylesheet" href="/src/settings.css" />
+  </head>
+  <body>
+    <main>
+      <header class="title">
+        <h1>設定</h1>
+        <button id="close-settings" type="button">閉じる</button>
+      </header>
+      <label>
+        音量
+        <input id="volume" type="range" min="0" max="100" value="85" />
+        <span id="volume-value">85</span>
+      </label>
+      <label>
+        大きさ
+        <input id="scale" type="range" min="60" max="180" value="100" />
+        <span id="scale-value">100</span>
+      </label>
+      <label class="check">
+        <input id="always-on-top" type="checkbox" checked />
+        最前面に固定する
+      </label>
+      <label>
+        一人称
+        <input id="first-person" type="text" maxlength="24" />
+      </label>
+      <label>
+        呼び方
+        <input id="address" type="text" maxlength="40" />
+      </label>
+      <section>
+        <h2>立ち絵</h2>
+        <p id="character-dir">同梱の立ち絵</p>
+        <div class="row">
+          <button id="pick-character" type="button">フォルダを選ぶ</button>
+          <button id="reset-character" type="button">同梱に戻す</button>
+        </div>
+        <p class="hint">フォルダには idle.png と talk.png を置いてください。</p>
+      </section>
+      <section>
+        <h2>覚えていること</h2>
+        <div class="row">
+          <input id="fact" type="text" maxlength="200" placeholder="覚えておく事実" />
+          <button id="add-fact" type="button">追加</button>
+        </div>
+        <ul id="facts"></ul>
+      </section>
+      <p id="message" role="status"></p>
+    </main>
+    <script type="module" src="/src/settings.ts"></script>
+  </body>
+</html>
