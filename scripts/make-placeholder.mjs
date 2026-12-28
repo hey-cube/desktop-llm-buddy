@@ -106,11 +106,6 @@ function write(path, bytes) {
   writeFileSync(path, bytes);
 }
 
-const idle = drawBuddy(320, 400, false);
-const talk = drawBuddy(320, 400, true);
-write(join(root, "assets/default/idle.png"), idle);
-write(join(root, "assets/default/talk.png"), talk);
-
 const icon128 = drawBuddy(128, 128, false);
 const icon32 = drawBuddy(32, 32, false);
 write(join(root, "src-tauri/icons/128x128.png"), icon128);
