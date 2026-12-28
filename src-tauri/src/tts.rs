@@ -26,7 +26,7 @@ impl Speaker {
             .env("BUDDY_TTS_CANCEL", cancel_flag)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         paths::hide(&mut command);
         let mut child = command
             .spawn()

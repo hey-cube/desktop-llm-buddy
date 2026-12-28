@@ -41,6 +41,7 @@ impl Memory {
 }
 
 pub fn load(path: &Path) -> Memory {
+    paths::restore_backup(path);
     let Ok(text) = fs::read_to_string(path) else {
         return Memory::default();
     };

@@ -60,6 +60,16 @@ pub fn quarantine(path: &Path) {
     let _ = fs::rename(path, path.with_extension("json.bad"));
 }
 
+pub fn restore_backup(path: &Path) {
+    if path.exists() {
+        return;
+    }
+    let backup = path.with_extension("json.bak");
+    if backup.is_file() {
+        let _ = fs::rename(backup, path);
+    }
+}
+
 pub fn store_json(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -145,5 +155,17 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("json.tmp"));
         let _ = fs::remove_file(path.with_extension("json.bak"));
+    }
+
+    #[test]
+    fn restore_backup_recovers_a_missing_file() {
+        let path = std::env::temp_dir().join(format!("buddy-restore-{}.json", std::process::id()));
+        let backup = path.with_extension("json.bak");
+        let _ = fs::remove_file(&path);
+        fs::write(&backup, "{\"n\":3}").unwrap();
+        restore_backup(&path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"n\":3}");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(&backup);
     }
 }

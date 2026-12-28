@@ -456,6 +456,6 @@ pub fn current_view(shared: &Shared) -> BuddyView {
 }
 
 pub fn current_images(shared: &Shared) -> character::CharacterImages {
-    let settings = shared.settings.lock().expect("settings");
-    character::images(settings.character_dir.as_deref())
+    let dir = shared.settings.lock().expect("settings").character_dir.clone();
+    character::images(dir.as_deref())
 }

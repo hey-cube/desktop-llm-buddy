@@ -154,7 +154,13 @@ fn restore_character_layer(app: &AppHandle) {
 
 #[tauri::command]
 fn get_settings(state: State<Arc<Shared>>) -> Settings {
-    state.settings.lock().expect("settings").clone()
+    let mut settings = state.settings.lock().expect("settings");
+    if let Some(dir) = settings.character_dir.clone() {
+        if character::validate_character_dir(std::path::Path::new(&dir)).is_err() {
+            settings.character_dir = None;
+        }
+    }
+    settings.clone()
 }
 
 #[tauri::command]
@@ -172,8 +178,11 @@ async fn save_settings(app: AppHandle, state: State<'_, Arc<Shared>>, settings: 
 }
 
 #[tauri::command]
-fn character_images(state: State<Arc<Shared>>) -> character::CharacterImages {
-    voice::current_images(state.inner())
+async fn character_images(state: State<'_, Arc<Shared>>) -> Result<character::CharacterImages, String> {
+    let shared = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || voice::current_images(&shared))
+        .await
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
