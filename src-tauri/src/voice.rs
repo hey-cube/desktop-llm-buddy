@@ -77,32 +77,37 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Note,
         Skip,
     }
-    let mut start_id = {
+    let (mut start_id, stopped, notify) = {
         let mut voice = shared.voice.lock().expect("voice");
         if voice.starting {
             if voice.phase == Phase::Idle {
                 voice.pending_listen = true;
+                (None, None, false)
             } else {
                 voice.cancel.cancel();
-                stop_processes(&mut voice);
+                let stopped = stop_processes(&mut voice);
                 voice.start_id = voice.start_id.wrapping_add(1);
                 voice.pending_listen = false;
                 voice.phase = Phase::Idle;
                 voice.caption.clear();
                 touch(&mut voice);
+                (None, stopped, true)
             }
-            None
         } else {
             match voice.phase {
-                Phase::Listening => None,
+                Phase::Listening => (None, None, false),
                 Phase::Idle | Phase::Thinking | Phase::Speaking => {
                     voice.cancel.cancel();
-                    stop_processes(&mut voice);
-                    begin_listen(&mut voice)
+                    let stopped = stop_processes(&mut voice);
+                    (begin_listen(&mut voice), stopped, true)
                 }
             }
         }
     };
+    drop(stopped);
+    if notify {
+        emit_current(app, shared);
+    }
     let next = loop {
         let Some(current_start) = start_id else {
             let mut voice = shared.voice.lock().expect("voice");
@@ -137,9 +142,11 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     if retry {
                         let mut voice = shared.voice.lock().expect("voice");
                         start_id = begin_listen(&mut voice);
+                        drop(voice);
                         if start_id.is_none() {
                             break Next::Note;
                         }
+                        emit_current(app, shared);
                         continue;
                     }
                     break Next::Skip;
@@ -168,9 +175,11 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 if retry {
                     let mut voice = shared.voice.lock().expect("voice");
                     start_id = begin_listen(&mut voice);
+                    drop(voice);
                     if start_id.is_none() {
                         break Next::Note;
                     }
+                    emit_current(app, shared);
                     continue;
                 }
                 break Next::Skip;
@@ -386,7 +395,7 @@ fn watch_recording(app: &AppHandle, shared: &Arc<Shared>, cancel: Cancel, failed
     });
 }
 
-fn stop_processes(voice: &mut VoiceControl) {
+fn stop_processes(voice: &mut VoiceControl) -> Option<Recording> {
     if let Some(pid) = voice.agent_pid.take() {
         agent::kill_pid(pid);
     }
@@ -394,7 +403,7 @@ fn stop_processes(voice: &mut VoiceControl) {
         agent::kill_pid(pid);
     }
     crate::stt::kill_running();
-    voice.listen.take();
+    voice.listen.take()
 }
 
 fn show(app: &AppHandle, shared: &Shared, cancel: &Cancel, phase: Phase, caption: &str) -> bool {

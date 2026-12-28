@@ -24,6 +24,7 @@ const talkLabel: Record<Phase, string> = {
 
 let images: CharacterImages | null = null;
 let latest: BuddyState | null = null;
+let imageLoad = 0;
 
 function paint(): void {
   if (!latest) {
@@ -52,7 +53,12 @@ function remember(state: BuddyState): void {
 }
 
 async function loadImages(): Promise<void> {
-  images = await invoke<CharacterImages>("character_images");
+  const load = ++imageLoad;
+  const next = await invoke<CharacterImages>("character_images");
+  if (load !== imageLoad) {
+    return;
+  }
+  images = next;
   paint();
 }
 
