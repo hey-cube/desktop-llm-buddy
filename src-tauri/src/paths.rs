@@ -11,6 +11,7 @@ pub struct Paths {
     pub models: PathBuf,
     pub tts_script: PathBuf,
     pub cancel_flag: PathBuf,
+    pub sessions: PathBuf,
 }
 
 impl Paths {
@@ -27,6 +28,7 @@ impl Paths {
             models: root.join("models"),
             tts_script: root.join("tts.ps1"),
             cancel_flag: root.join("tmp").join("tts-cancel"),
+            sessions: root.join("sessions"),
         }
     }
 

@@ -3,6 +3,7 @@ mod audio;
 mod character;
 mod memory;
 mod paths;
+mod sessions;
 mod settings;
 mod speech;
 mod stt;
@@ -24,6 +25,7 @@ pub fn run() {
         eprintln!("設定フォルダを作れません: {err}");
     }
     paths::cleanup_temp(&app_paths.temp);
+    sessions::cleanup(&app_paths);
     let shared = Arc::new(Shared {
         settings: std::sync::Mutex::new(settings::load(&app_paths.settings)),
         memory: std::sync::Mutex::new(memory::load(&app_paths.memory)),

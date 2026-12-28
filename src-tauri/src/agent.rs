@@ -81,36 +81,17 @@ pub fn resolve_model(
     let stderr = child.stderr.take();
     let stdout_text = thread::spawn(move || read_pipe(stdout));
     let stderr_text = thread::spawn(move || read_pipe(stderr));
-    let started = Instant::now();
-    let status = loop {
-        if cancel.is_cancelled() {
-            stop_child(&mut child);
-            let _ = stdout_text.join();
-            let _ = stderr_text.join();
-            return Err("止めました".into());
-        }
-        if started.elapsed() > Duration::from_secs(30) {
-            stop_child(&mut child);
-            let _ = stdout_text.join();
-            let _ = stderr_text.join();
-            return Err("Cursor CLI のモデル一覧が時間内に終わりませんでした".into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(50)),
-            Err(err) => {
-                stop_child(&mut child);
-                let _ = stdout_text.join();
-                let _ = stderr_text.join();
-                return Err(format!("Cursor CLI のモデル一覧を取得できません: {err}"));
-            }
-        }
-    };
+    let status = wait_timeout(&mut child, Duration::from_secs(30), Some(cancel));
     let text = format!(
         "{}\n{}",
         stdout_text.join().unwrap_or_default(),
         stderr_text.join().unwrap_or_default()
     );
+    let status = status.map_err(|err| match err {
+        WaitError::Cancelled => "止めました".to_string(),
+        WaitError::Timeout => "Cursor CLI のモデル一覧が時間内に終わりませんでした".to_string(),
+        WaitError::Io(err) => format!("Cursor CLI のモデル一覧を取得できません: {err}"),
+    })?;
     if !status.success() && speech::model_ids(&text).is_empty() {
         return Err("Cursor CLI のモデル一覧を取得できません".into());
     }
@@ -127,11 +108,41 @@ fn read_pipe(pipe: Option<impl Read>) -> String {
     text
 }
 
+pub enum WaitError {
+    Cancelled,
+    Timeout,
+    Io(std::io::Error),
+}
+
+pub fn wait_timeout(
+    child: &mut std::process::Child,
+    timeout: Duration,
+    cancel: Option<&Cancel>,
+) -> Result<std::process::ExitStatus, WaitError> {
+    let started = Instant::now();
+    let error = loop {
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            break WaitError::Cancelled;
+        }
+        if started.elapsed() > timeout {
+            break WaitError::Timeout;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(err) => break WaitError::Io(err),
+        }
+    };
+    stop_child(child);
+    Err(error)
+}
+
 pub fn converse(
     program: &Path,
     model: &str,
     sandbox: &Path,
     prompt: &str,
+    session_id: &str,
     script: &Path,
     volume: f32,
     cancel_flag: &Path,
@@ -159,6 +170,8 @@ pub fn converse(
             "--no-plan",
             "--max-turns",
             "1",
+            "--session-id",
+            session_id,
         ]);
     for tool in ["Bash", "Edit", "Read", "Grep", "MCPTool", "WebFetch", "WebSearch"] {
         command.args(["--deny", tool]);

@@ -233,11 +233,19 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
     if !show(app, shared, &cancel, Phase::Speaking, &transcript) {
         return;
     }
+    let session = match crate::sessions::Pending::begin(&shared.paths, &program) {
+        Ok(session) => session,
+        Err(err) => {
+            show(app, shared, &cancel, Phase::Idle, &err);
+            return;
+        }
+    };
     let spoken = agent::converse(
         &program,
         &model,
         &shared.paths.sandbox,
         &prompt,
+        session.id(),
         &shared.paths.tts_script,
         settings.volume,
         &shared.paths.cancel_flag,
@@ -245,13 +253,14 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
         &mut |is_agent, pid| store_pid(shared, &cancel, is_agent, pid),
     );
     clear_pids(shared, &cancel);
+    let warning = session.finish(spoken.is_ok() && !cancel.is_cancelled());
     if cancel.is_cancelled() {
         return;
     }
     match spoken {
         Ok(text) => {
             shared.session.lock().expect("session").push_exchange(&transcript, &text);
-            let _ = show(app, shared, &cancel, Phase::Idle, "");
+            let _ = show(app, shared, &cancel, Phase::Idle, warning);
         }
         Err(err) => {
             let _ = show(app, shared, &cancel, Phase::Idle, &err);
