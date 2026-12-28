@@ -62,3 +62,22 @@ fn save(path: &Path, memory: &Memory) -> Result<(), String> {
     let text = serde_json::to_string_pretty(memory).map_err(|err| err.to_string())?;
     paths::store_json(path, &text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deletes_the_named_fact_after_the_list_shifts() {
+        let path = std::env::temp_dir().join(format!("buddy-memory-{}.json", std::process::id()));
+        let mut memory = Memory::default();
+        for fact in ["a", "b", "c"] {
+            memory.add(fact.into(), &path).unwrap();
+        }
+        memory.delete(0, "a", &path).unwrap();
+        memory.delete(1, "b", &path).unwrap();
+        assert_eq!(load(&path).facts, vec!["c".to_string()]);
+        assert!(memory.delete(0, "a", &path).is_err());
+        let _ = fs::remove_file(path);
+    }
+}

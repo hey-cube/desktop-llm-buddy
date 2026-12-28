@@ -41,6 +41,7 @@ pub fn run() {
             toggle_talk,
             open_settings,
             get_settings,
+            character_dir_error,
             save_settings,
             character_images,
             list_memory,
@@ -159,20 +160,27 @@ fn restore_character_layer(app: &AppHandle) {
 
 #[tauri::command]
 fn get_settings(state: State<Arc<Shared>>) -> Settings {
-    let mut settings = state.settings.lock().expect("settings");
-    if let Some(dir) = settings.character_dir.clone() {
-        if character::validate_character_dir(std::path::Path::new(&dir)).is_err() {
-            settings.character_dir = None;
-        }
-    }
-    settings.clone()
+    state.settings.lock().expect("settings").clone()
+}
+
+#[tauri::command]
+async fn character_dir_error(state: State<'_, Arc<Shared>>) -> Result<Option<String>, String> {
+    let Some(dir) = state.settings.lock().expect("settings").character_dir.clone() else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        character::validate_character_dir(std::path::Path::new(&dir)).err()
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
 async fn save_settings(app: AppHandle, state: State<'_, Arc<Shared>>, settings: Settings) -> Result<Settings, String> {
     let shared = state.inner().clone();
     let settings = tauri::async_runtime::spawn_blocking(move || {
-        let settings = settings.sanitized()?;
+        let kept = shared.settings.lock().expect("settings").character_dir.clone();
+        let settings = settings.sanitized_keeping(kept.as_deref())?;
         settings::save(&shared.paths.settings, &settings)?;
         Ok::<Settings, String>(settings)
     })

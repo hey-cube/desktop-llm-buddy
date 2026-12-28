@@ -29,6 +29,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn sanitized_keeping(mut self, kept: Option<&str>) -> Result<Self, String> {
+        if self.character_dir.as_deref() == kept {
+            let dir = self.character_dir.take();
+            let mut settings = self.sanitized()?;
+            settings.character_dir = dir;
+            return Ok(settings);
+        }
+        self.sanitized()
+    }
+
     pub fn sanitized(mut self) -> Result<Self, String> {
         self.volume = self.volume.clamp(0.0, 1.0);
         self.scale = self.scale.clamp(0.6, 1.8);
@@ -63,19 +73,56 @@ pub fn load(path: &Path) -> Settings {
     let Ok(text) = fs::read_to_string(path) else {
         return Settings::default();
     };
-    let Ok(settings) = serde_json::from_str::<Settings>(&text) else {
+    let Ok(mut settings) = serde_json::from_str::<Settings>(&text) else {
         paths::quarantine(path);
         return Settings::default();
     };
-    if let Ok(settings) = settings.clone().sanitized() {
-        return settings;
+    let dir = settings
+        .character_dir
+        .take()
+        .map(|dir| dir.trim().to_string())
+        .filter(|dir| !dir.is_empty());
+    match settings.sanitized() {
+        Ok(settings) => Settings { character_dir: dir, ..settings },
+        Err(_) => Settings::default(),
     }
-    let mut without_character = settings;
-    without_character.character_dir = None;
-    without_character.sanitized().unwrap_or_default()
 }
 
 pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
     let text = serde_json::to_string_pretty(settings).map_err(|err| err.to_string())?;
     paths::store_json(path, &text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamps_ranges_and_rejects_blank_names() {
+        let settings = Settings { volume: 2.0, scale: 0.1, ..Settings::default() }.sanitized().unwrap();
+        assert_eq!(settings.volume, 1.0);
+        assert_eq!(settings.scale, 0.6);
+        assert!(Settings { address: " ".into(), ..Settings::default() }.sanitized().is_err());
+    }
+
+    #[test]
+    fn keeps_an_unavailable_folder_only_when_unchanged() {
+        let missing = std::env::temp_dir().join("buddy-missing-folder").to_string_lossy().into_owned();
+        let settings = Settings { character_dir: Some(missing.clone()), ..Settings::default() };
+        let kept = settings.clone().sanitized_keeping(Some(&missing)).unwrap();
+        assert_eq!(kept.character_dir.as_deref(), Some(missing.as_str()));
+        assert!(settings.sanitized_keeping(None).is_err());
+    }
+
+    #[test]
+    fn load_keeps_an_unavailable_folder() {
+        let path = std::env::temp_dir().join(format!("buddy-settings-{}.json", std::process::id()));
+        let missing = std::env::temp_dir().join("buddy-missing-folder").to_string_lossy().into_owned();
+        let settings = Settings { character_dir: Some(missing.clone()), volume: 3.0, ..Settings::default() };
+        save(&path, &settings).unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.character_dir.as_deref(), Some(missing.as_str()));
+        assert_eq!(loaded.volume, 1.0);
+        let _ = fs::remove_file(path);
+    }
 }
