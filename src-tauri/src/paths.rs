@@ -106,13 +106,28 @@ fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-pub fn hide(command: &mut Command) {
+pub fn prepare(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        if is_secret_env(&name.to_string_lossy()) {
+            command.env_remove(name);
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+}
+
+fn is_secret_env(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    if name.starts_with("CURSOR_") || name.starts_with("GROK_") || name.starts_with("XAI_") {
+        return false;
+    }
+    ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "ACCESS_KEY"]
+        .iter()
+        .any(|marker| name.contains(marker))
 }
 
 pub fn repo_root() -> PathBuf {
@@ -125,7 +140,7 @@ fn sidecar_script_in(root: &Path) -> PathBuf {
 
 pub fn runtime_root() -> PathBuf {
     let repo = repo_root();
-    if sidecar_script_in(&repo).is_file() {
+    if cfg!(debug_assertions) && sidecar_script_in(&repo).is_file() {
         return repo;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -155,6 +170,14 @@ mod tests {
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("json.tmp"));
         let _ = fs::remove_file(path.with_extension("json.bak"));
+    }
+
+    #[test]
+    fn strips_unrelated_secrets() {
+        assert!(is_secret_env("GH_TOKEN"));
+        assert!(is_secret_env("OPENAI_API_KEY"));
+        assert!(!is_secret_env("XAI_API_KEY"));
+        assert!(!is_secret_env("PATH"));
     }
 
     #[test]

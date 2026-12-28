@@ -70,7 +70,7 @@ pub fn resolve_model(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    paths::hide(&mut command);
+    paths::prepare(&mut command);
     let mut child = command
         .spawn()
         .map_err(|err| format!("Cursor CLI のモデル一覧を取得できません: {err}"))?;
@@ -155,7 +155,7 @@ pub fn converse(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    paths::hide(&mut command);
+    paths::prepare(&mut command);
     let mut child = command
         .spawn()
         .map_err(|err| format!("Cursor CLI を起動できません: {err}"))?;
@@ -279,7 +279,7 @@ pub fn kill_pid(pid: u32) {
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    paths::hide(&mut command);
+    paths::prepare(&mut command);
     let _ = command.status();
 }
 

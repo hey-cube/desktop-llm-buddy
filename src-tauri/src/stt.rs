@@ -66,7 +66,8 @@ impl Stt {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        paths::hide(&mut command);
+        paths::prepare(&mut command);
+        command.env_remove("NODE_OPTIONS");
         let mut child = command.spawn().map_err(|_| {
             "Node.js が見つかりません。fnm で LTS を入れて、そのターミナルから起動してください".to_string()
         })?;

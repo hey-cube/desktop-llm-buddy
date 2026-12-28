@@ -27,7 +27,7 @@ impl Speaker {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        paths::hide(&mut command);
+        paths::prepare(&mut command);
         let mut child = command
             .spawn()
             .map_err(|err| format!("音声合成を起動できません: {err}"))?;
