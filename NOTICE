@@ -1,0 +1,30 @@
+desktop-llm-buddy
+Copyright (C) 2026  Shota Nakahara
+
+アプリ本体（プログラム、スクリプト、ドキュメント）はフリーソフトウェアです。
+フリーソフトウェア財団が発行する GNU 一般公衆利用許諾書のバージョン 3、
+またはそれ以降のいずれかのバージョンの条件のもとで再配布および改変できます。
+
+このプログラムは有用であることを願って配布していますが、いかなる保証もありません。
+商品性や特定目的への適合性についての黙示の保証もありません。
+詳細は GNU 一般公衆利用許諾書を参照してください。
+
+GNU 一般公衆利用許諾書の写しは LICENSE にあります。
+<https://www.gnu.org/licenses/>
+
+キャラクター素材は別ライセンスです。対象は次のファイルです。
+
+- assets/default/idle.png
+- assets/default/talk.png
+- src-tauri/icons/32x32.png
+- src-tauri/icons/128x128.png
+- src-tauri/icons/icon.ico
+
+これらの素材の著作権表示は Copyright (C) 2026 Shota Nakahara です。
+Creative Commons Attribution-ShareAlike 4.0 International で提供します。
+表示、ライセンスへの言及、保証の否認は LICENSE-ASSETS を参照してください。
+ライセンス本文は LICENSE-CC-BY-SA-4.0 にあります。
+<https://creativecommons.org/licenses/by-sa/4.0/>
+
+利用者が差し替えたキャラクター画像や声は、このリポジトリのライセンス対象外です。
+依存ライブラリ、音声認識モデル、Cursor CLI、Windows の音声機能も、それぞれの条件に従います。

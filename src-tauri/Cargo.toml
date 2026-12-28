@@ -3,6 +3,8 @@ name = "desktop-llm-buddy"
 version = "0.1.0"
 edition = "2021"
 description = "Voice-first desktop buddy"
+authors = ["Shota Nakahara"]
+license = "GPL-3.0-or-later"
 publish = false
 
 [lib]

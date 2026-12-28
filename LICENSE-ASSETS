@@ -1,0 +1,22 @@
+desktop-llm-buddy character assets
+Copyright (C) 2026 Shota Nakahara
+
+This notice covers the character images and application icons:
+
+- assets/default/idle.png
+- assets/default/talk.png
+- src-tauri/icons/32x32.png
+- src-tauri/icons/128x128.png
+- src-tauri/icons/icon.ico
+
+These works are licensed under the Creative Commons
+Attribution-ShareAlike 4.0 International License.
+To view a copy of this license, visit
+https://creativecommons.org/licenses/by-sa/4.0/
+or see LICENSE-CC-BY-SA-4.0.
+
+The licensed material is published at
+https://github.com/hey-cube/desktop-llm-buddy
+
+The licensed material is offered as-is, without warranties of any kind,
+to the extent permitted by LICENSE-CC-BY-SA-4.0 Section 5.
