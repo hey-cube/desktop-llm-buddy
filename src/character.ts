@@ -23,29 +23,37 @@ const talkLabel: Record<Phase, string> = {
 };
 
 let images: CharacterImages | null = null;
-let seenSeq = -1;
+let latest: BuddyState | null = null;
 
-function applyState(state: BuddyState, force = false): void {
-  if (!force && state.seq <= seenSeq) {
+function paint(): void {
+  if (!latest) {
     return;
   }
-  seenSeq = Math.max(seenSeq, state.seq);
   if (figure && images) {
-    figure.src = state.phase === "speaking" ? images.talk : images.idle;
+    figure.src = latest.phase === "speaking" ? images.talk : images.idle;
   }
   if (status) {
-    status.textContent = statusLabel[state.phase];
+    status.textContent = statusLabel[latest.phase];
   }
   if (caption) {
-    caption.textContent = state.caption;
+    caption.textContent = latest.caption;
   }
   if (talk) {
-    talk.textContent = talkLabel[state.phase];
+    talk.textContent = talkLabel[latest.phase];
   }
+}
+
+function remember(state: BuddyState): void {
+  if (latest && state.seq < latest.seq) {
+    return;
+  }
+  latest = state;
+  paint();
 }
 
 async function loadImages(): Promise<void> {
   images = await invoke<CharacterImages>("character_images");
+  paint();
 }
 
 if (talk) {
@@ -68,11 +76,11 @@ window.addEventListener("keydown", (event) => {
 });
 
 await listen<BuddyState>("buddy-state", (event) => {
-  applyState(event.payload);
+  remember(event.payload);
 });
 await listen("character-updated", async () => {
   await loadImages();
-  applyState(await invoke<BuddyState>("buddy_state"), true);
+  remember(await invoke<BuddyState>("buddy_state"));
 });
 await loadImages();
-applyState(await invoke<BuddyState>("buddy_state"));
+remember(await invoke<BuddyState>("buddy_state"));

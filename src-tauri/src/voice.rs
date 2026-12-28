@@ -39,6 +39,7 @@ pub struct VoiceControl {
     pub tts_pid: Option<u32>,
     pub start_id: u64,
     pub starting: bool,
+    pub pending_listen: bool,
     pub seq: u64,
 }
 
@@ -53,6 +54,7 @@ impl Default for VoiceControl {
             tts_pid: None,
             start_id: 0,
             starting: false,
+            pending_listen: false,
             seq: 0,
         }
     }
@@ -75,15 +77,20 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Note,
         Skip,
     }
-    let start_id = {
+    let mut start_id = {
         let mut voice = shared.voice.lock().expect("voice");
         if voice.starting {
-            voice.cancel.cancel();
-            stop_processes(&mut voice);
-            voice.start_id = voice.start_id.wrapping_add(1);
-            voice.phase = Phase::Idle;
-            voice.caption.clear();
-            touch(&mut voice);
+            if voice.phase == Phase::Idle {
+                voice.pending_listen = true;
+            } else {
+                voice.cancel.cancel();
+                stop_processes(&mut voice);
+                voice.start_id = voice.start_id.wrapping_add(1);
+                voice.pending_listen = false;
+                voice.phase = Phase::Idle;
+                voice.caption.clear();
+                touch(&mut voice);
+            }
             None
         } else {
             match voice.phase {
@@ -91,32 +98,51 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                 Phase::Idle | Phase::Thinking | Phase::Speaking => {
                     voice.cancel.cancel();
                     stop_processes(&mut voice);
-                    if agent::locate().is_none() {
-                        voice.phase = Phase::Idle;
-                        voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
-                        touch(&mut voice);
-                        None
-                    } else {
-                        voice.start_id = voice.start_id.wrapping_add(1);
-                        voice.starting = true;
-                        voice.phase = Phase::Thinking;
-                        voice.caption = "マイクを準備しています".to_string();
-                        touch(&mut voice);
-                        Some(voice.start_id)
-                    }
+                    begin_listen(&mut voice)
                 }
             }
         }
     };
-    let next = if let Some(start_id) = start_id {
+    let next = loop {
+        let Some(current_start) = start_id else {
+            let mut voice = shared.voice.lock().expect("voice");
+            break match voice.phase {
+                Phase::Listening => match voice.listen.take() {
+                    Some(recording) => {
+                        voice.phase = Phase::Thinking;
+                        voice.caption = "音声認識の準備をしています".to_string();
+                        touch(&mut voice);
+                        let cancel = voice.cancel.clone();
+                        Next::Finish(recording, cancel)
+                    }
+                    None => {
+                        voice.phase = Phase::Idle;
+                        voice.caption = "録音がありません".to_string();
+                        touch(&mut voice);
+                        Next::Note
+                    }
+                },
+                Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note,
+            };
+        };
         match audio::start() {
             Ok((recording, failed)) => {
                 let mut voice = shared.voice.lock().expect("voice");
                 voice.starting = false;
-                if voice.start_id != start_id {
+                if voice.start_id != current_start {
+                    let retry = voice.pending_listen;
+                    voice.pending_listen = false;
                     drop(voice);
                     drop(recording);
-                    Next::Skip
+                    if retry {
+                        let mut voice = shared.voice.lock().expect("voice");
+                        start_id = begin_listen(&mut voice);
+                        if start_id.is_none() {
+                            break Next::Note;
+                        }
+                        continue;
+                    }
+                    break Next::Skip;
                 } else {
                     voice.cancel = Cancel::new();
                     voice.phase = Phase::Listening;
@@ -124,41 +150,31 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
                     touch(&mut voice);
                     voice.listen = Some(recording);
                     watch_recording(app, shared, voice.cancel.clone(), failed);
-                    Next::Listen
+                    break Next::Listen;
                 }
             }
             Err(err) => {
                 let mut voice = shared.voice.lock().expect("voice");
                 voice.starting = false;
-                if voice.start_id == start_id {
+                if voice.start_id == current_start {
                     voice.phase = Phase::Idle;
                     voice.caption = err;
                     touch(&mut voice);
-                    Next::Note
-                } else {
-                    Next::Skip
+                    break Next::Note;
                 }
+                let retry = voice.pending_listen;
+                voice.pending_listen = false;
+                drop(voice);
+                if retry {
+                    let mut voice = shared.voice.lock().expect("voice");
+                    start_id = begin_listen(&mut voice);
+                    if start_id.is_none() {
+                        break Next::Note;
+                    }
+                    continue;
+                }
+                break Next::Skip;
             }
-        }
-    } else {
-        let mut voice = shared.voice.lock().expect("voice");
-        match voice.phase {
-            Phase::Listening => match voice.listen.take() {
-                Some(recording) => {
-                    voice.phase = Phase::Thinking;
-                    voice.caption = "音声認識の準備をしています".to_string();
-                    touch(&mut voice);
-                    let cancel = voice.cancel.clone();
-                    Next::Finish(recording, cancel)
-                }
-                None => {
-                    voice.phase = Phase::Idle;
-                    voice.caption = "録音がありません".to_string();
-                    touch(&mut voice);
-                    Next::Note
-                }
-            },
-            Phase::Idle | Phase::Thinking | Phase::Speaking => Next::Note,
         }
     };
     match next {
@@ -169,6 +185,22 @@ pub fn toggle(app: &AppHandle, shared: &Arc<Shared>) {
         Next::Skip => {}
         Next::Listen | Next::Note => emit_current(app, shared),
     }
+}
+
+fn begin_listen(voice: &mut VoiceControl) -> Option<u64> {
+    if agent::locate().is_none() {
+        voice.phase = Phase::Idle;
+        voice.caption = "Cursor CLI (agent) が見つかりません。インストールしてログインしてください".to_string();
+        touch(voice);
+        return None;
+    }
+    voice.start_id = voice.start_id.wrapping_add(1);
+    voice.starting = true;
+    voice.pending_listen = false;
+    voice.phase = Phase::Thinking;
+    voice.caption = "マイクを準備しています".to_string();
+    touch(voice);
+    Some(voice.start_id)
 }
 
 fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: Cancel) {

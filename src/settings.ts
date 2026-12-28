@@ -42,20 +42,33 @@ function renderFacts(items: string[]): void {
   }
 }
 
-function fill(settings: Settings): void {
+function fill(settings: Settings, keys?: (keyof Settings)[]): void {
   if (!volume || !volumeValue || !scale || !scaleValue || !alwaysOnTop || !firstPerson || !address || !characterDir) {
     return;
   }
-  const volumePercent = Math.round(settings.volume * 100);
-  const scalePercent = Math.round(settings.scale * 100);
-  volume.value = String(volumePercent);
-  volumeValue.textContent = String(volumePercent);
-  scale.value = String(scalePercent);
-  scaleValue.textContent = String(scalePercent);
-  alwaysOnTop.checked = settings.always_on_top;
-  firstPerson.value = settings.first_person;
-  address.value = settings.address;
-  characterDir.textContent = settings.character_dir ?? "同梱の立ち絵";
+  const wanted = (key: keyof Settings) => !keys || keys.includes(key);
+  if (wanted("volume")) {
+    const volumePercent = Math.round(settings.volume * 100);
+    volume.value = String(volumePercent);
+    volumeValue.textContent = String(volumePercent);
+  }
+  if (wanted("scale")) {
+    const scalePercent = Math.round(settings.scale * 100);
+    scale.value = String(scalePercent);
+    scaleValue.textContent = String(scalePercent);
+  }
+  if (wanted("always_on_top")) {
+    alwaysOnTop.checked = settings.always_on_top;
+  }
+  if (wanted("first_person")) {
+    firstPerson.value = settings.first_person;
+  }
+  if (wanted("address")) {
+    address.value = settings.address;
+  }
+  if (wanted("character_dir")) {
+    characterDir.textContent = settings.character_dir ?? "同梱の立ち絵";
+  }
 }
 
 let saveChain = Promise.resolve();
@@ -70,7 +83,7 @@ function save(partial: Partial<Settings>): Promise<void> {
   return enqueue(async () => {
     const current = await invoke<Settings>("get_settings");
     const next = await invoke<Settings>("save_settings", { settings: { ...current, ...partial } });
-    fill(next);
+    fill(next, Object.keys(partial) as (keyof Settings)[]);
     if (message) {
       message.textContent = "";
     }
@@ -130,17 +143,19 @@ document.querySelector("#reset-character")?.addEventListener("click", () => {
   void save({ character_dir: null }).catch(showError);
 });
 
-async function addFact(): Promise<void> {
-  if (!fact) {
-    return;
-  }
-  const text = fact.value.trim();
-  if (!text) {
-    return;
-  }
-  const items = await invoke<string[]>("add_memory", { fact: text });
-  fact.value = "";
-  renderFacts(items);
+function addFact(): Promise<void> {
+  return enqueue(async () => {
+    if (!fact) {
+      return;
+    }
+    const text = fact.value.trim();
+    if (!text) {
+      return;
+    }
+    const items = await invoke<string[]>("add_memory", { fact: text });
+    fact.value = "";
+    renderFacts(items);
+  });
 }
 
 document.querySelector("#close-settings")?.addEventListener("click", () => {
