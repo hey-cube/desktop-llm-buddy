@@ -1,0 +1,18 @@
+changelog:
+  categories:
+    - title: "破壊的変更 :warning:"
+      labels:
+        - "BREAKING CHANGE"
+    - title: "機能追加 :tada:"
+      labels:
+        - feat
+    - title: "不具合修正 :wrench:"
+      labels:
+        - fix
+        - hotfix
+    - title: パフォーマンス改善
+      labels:
+        - perf
+    - title: その他
+      labels:
+        - "*"
