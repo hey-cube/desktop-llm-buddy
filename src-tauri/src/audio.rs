@@ -214,12 +214,15 @@ fn push_channel(samples: &Mutex<Vec<f32>>, data: &[f32], channels: usize) {
     }
 }
 
-pub fn is_silent(samples: &[f32]) -> bool {
+pub fn is_silent(samples: &[f32], sample_rate: u32) -> bool {
     if samples.len() < 1_000 {
         return true;
     }
-    let energy: f32 = samples.iter().map(|sample| sample * sample).sum();
-    (energy / samples.len() as f32).sqrt() < 0.01
+    let window = (sample_rate as usize / 10).max(1);
+    samples.chunks(window).all(|chunk| {
+        let energy: f32 = chunk.iter().map(|sample| sample * sample).sum();
+        (energy / chunk.len() as f32).sqrt() < 0.01
+    })
 }
 
 pub fn resample(input: &[f32], from: u32, to: u32) -> Vec<f32> {
@@ -273,6 +276,14 @@ mod tests {
         let input = vec![0.0, 1.0, 0.0, 1.0];
         let output = resample(&input, 4, 2);
         assert_eq!(output.len(), 2);
+    }
+
+    #[test]
+    fn hears_a_short_utterance_in_a_long_recording() {
+        let mut samples = vec![0.0; 16_000 * 20];
+        assert!(is_silent(&samples, 16_000));
+        samples[16_000..19_200].fill(0.05);
+        assert!(!is_silent(&samples, 16_000));
     }
 
     #[test]

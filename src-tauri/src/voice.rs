@@ -225,7 +225,7 @@ fn finish_turn(app: &AppHandle, shared: &Shared, recording: Recording, cancel: C
     }
     if recorded.sample_rate == 0
         || recorded.samples.len() < recorded.sample_rate as usize / 3
-        || audio::is_silent(&recorded.samples)
+        || audio::is_silent(&recorded.samples, recorded.sample_rate)
     {
         show(app, shared, &cancel, Phase::Idle, "聞こえませんでした");
         return;

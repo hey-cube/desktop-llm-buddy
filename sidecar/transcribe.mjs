@@ -91,6 +91,8 @@ async function serve() {
           const result = await transcriber(readPcm(request.wav), {
             language: "japanese",
             task: "transcribe",
+            chunk_length_s: 30,
+            stride_length_s: 5,
           });
           const text = typeof result?.text === "string" ? result.text.trim() : "";
           send({ type: "result", id: request.id, text });

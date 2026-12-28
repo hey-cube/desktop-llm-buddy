@@ -234,7 +234,7 @@ pub fn converse(
                 spoken.push(sentence);
                 count += 1;
             }
-        } else if spoken.is_empty() {
+        } else if spoken.is_empty() && buffer.trim().is_empty() {
             if let Some(result) = final_result(&event) {
                 let cleaned = speech::clean_speech(&result);
                 if !cleaned.is_empty() {
