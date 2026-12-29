@@ -10,7 +10,7 @@
   - _Requirements: 9.4
   - _Boundary: PathCatalog, StartupProvisioner, TempCleaner, SessionJanitor, ChildProcessGuard, RuntimeResolver, JsonStore
 
-- [ ] 2. 配置と起動用意を検証する
+- [x] 2. 配置と起動用意を検証する
 - [x] 2.1 アプリ専用パスの現行規則を確認する
   - ルートが `LOCALAPPDATA` 配下のアプリ専用フォルダであること、取得できないときは一時ディレクトリ配下であることを確認する
   - 配下の sandbox、settings.json、memory.json、tmp、models、tts.ps1、tmp/tts-cancel、sessions が固定されていることを確認する
@@ -30,7 +30,7 @@
   - _Boundary: StartupProvisioner
   - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 3.1, 3.2, 3.3, 3.4, 7.7
 
-- [ ] 3. 掃除を検証する
+- [x] 3. 掃除を検証する
 - [x] 3.1 (P) 起動時の一時ファイル掃除を確認する
   - `tmp` 直下の `utt-` 接頭辞ファイルだけが削除対象であることを確認する
   - `tts-cancel` など他の項目、設定、記憶、会話全文がこの掃除の対象外であることを確認する
@@ -48,7 +48,7 @@
   - _Boundary: SessionJanitor
   - _Requirements: 1.4, 5.1, 5.2, 5.3, 5.4, 5.5, 5.6, 5.7, 5.8, 5.9, 5.10, 5.11, 5.12, 9.2
 
-- [ ] 4. 子プロセス制約と資源解決を検証する
+- [x] 4. 子プロセス制約と資源解決を検証する
 - [x] 4.1 (P) 子プロセス起動制約を確認する
   - 秘密情報らしい環境変数が外れ、`CURSOR_` / `GROK_` / `XAI_` 接頭辞は残ることを確認する
   - Windows で窓なし起動になること、認識ワーカーから `NODE_OPTIONS` が外れることを確認する
