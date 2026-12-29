@@ -1,4 +1,4 @@
-PLAN.md
+docs/
 .cursorignore
 .cursor/*
 !.cursor/rules/
