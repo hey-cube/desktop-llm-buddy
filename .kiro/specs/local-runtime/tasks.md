@@ -11,7 +11,7 @@
   - _Boundary: PathCatalog, StartupProvisioner, TempCleaner, SessionJanitor, ChildProcessGuard, RuntimeResolver, JsonStore
 
 - [ ] 2. 配置と起動用意を検証する
-- [ ] 2.1 アプリ専用パスの現行規則を確認する
+- [x] 2.1 アプリ専用パスの現行規則を確認する
   - ルートが `LOCALAPPDATA` 配下のアプリ専用フォルダであること、取得できないときは一時ディレクトリ配下であることを確認する
   - 配下の sandbox、settings.json、memory.json、tmp、models、tts.ps1、tmp/tts-cancel、sessions が固定されていることを確認する
   - 会話全文をこのルートの永続ファイルへ書かないこと、設定と記憶の項目意味をこの層が持たないことを確認する
