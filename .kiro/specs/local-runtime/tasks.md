@@ -65,7 +65,7 @@
   - _Boundary: RuntimeResolver
   - _Requirements: 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.8
 
-- [ ] 5. JSON の保存・復元・隔離を検証する
+- [x] 5. JSON の保存・復元・隔離を検証する
   - 保存が `<name>.json.tmp` 経由であること、`settings.json` なら `settings.json.tmp`、`memory.json` なら `memory.json.tmp` になることを確認する
   - Windows では既存を `<name>.json.bak` へ退避してから置換することを確認する
   - 置換失敗時はバックアップを戻し、成功時はバックアップを消すことを確認する
