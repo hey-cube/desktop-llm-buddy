@@ -85,7 +85,7 @@
   - _Boundary: PathCatalog, StartupProvisioner, TempCleaner, SessionJanitor, JsonStore
   - _Requirements: 2.5, 9.1, 9.2, 9.3, 9.4, 9.5, 9.6
 
-- [ ] 7. 既存単体テストで契約を確認する
+- [x] 7. 既存単体テストで契約を確認する
   - `src-tauri` で既存の単体テストを実行する
   - JSON 置換とバックアップ復元、秘密情報らしい環境変数の除去と接頭辞保持、UUID 以外の残件除外、サンドボックス履歴だけの削除が成功することを確認する
   - 完了時、既存テストが成功し、アプリケーションソースは未変更である
