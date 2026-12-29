@@ -49,7 +49,7 @@
   - _Boundary: CharacterDirKeeper_
   - _Requirements: 4.3, 4.4, 4.5, 4.6_
 
-- [ ] 3.2 立ち絵フォルダの選択結果保存を確認する
+- [x] 3.2 立ち絵フォルダの選択結果保存を確認する
   - フォルダ選択の取り消しでは設定を変えず、`pick_character_dir` が `null` を返すこと、選択時は検証することを確認する
   - 検証成功時は正規化した場所だけを保存し、同梱へ戻すと未設定になることを確認する
   - 選択できた保存の成功後に `apply_saved` が窓反映を呼び、`voice::publish_images` 経由で `character-updated` を出すこと、character-shell が購読すること、窓反映の意味と立ち絵読み込みは持たないことを確認する
