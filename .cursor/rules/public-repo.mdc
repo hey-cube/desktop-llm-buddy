@@ -1,0 +1,24 @@
+---
+description: このリポジトリは公開されている
+alwaysApply: true
+---
+
+このリポジトリは public です。ファイル、コミットメッセージ、PR 本文、ルールに、公開してよい情報だけを書いてください。
+
+追加してはいけない例:
+
+- API キー、トークン、パスワード、秘密鍵
+- `.env`、`*.pem`、`*.key` などの認証情報ファイル
+- 個人の電話番号、実在のユーザーディレクトリ
+- 未公開の計画や、ローカルだけに置く `PLAN.md` の内容
+
+例:
+
+```text
+# ❌ BAD
+ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+C:\Users\example\Projects\my-app
+
+# ✅ GOOD
+環境変数や OS のユーザープロファイルから読み取る
+```
