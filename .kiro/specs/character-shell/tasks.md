@@ -106,7 +106,7 @@
   - _Boundary: CharacterWindowHost, CharacterImageLoader, CharacterView, SettingsWindowHost, SettingsChrome, ShellBridge_
   - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7_
 
-- [ ] 7. 既存単体テストで契約を確認する
+- [x] 7. 既存単体テストで契約を確認する
   - `src-tauri` で既存の単体テストを実行する
   - 立ち絵フォルダの PNG 受理と欠落拒否が成功することを確認する
   - 完了時、既存テストが成功し、アプリケーションソースは未変更である
